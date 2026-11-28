@@ -22,7 +22,11 @@ def check_failed_units():
     r = sh(["systemctl", "--failed", "--no-legend"])
     if r.returncode == 127:
         return [], []
-    units = [line.split()[0] for line in r.stdout.splitlines() if line.strip()]
+    units = []
+    for line in r.stdout.splitlines():
+        tokens = line.replace("●", " ").split()
+        if tokens:
+            units.append(tokens[0])
     return units, ["systemctl", "reset-failed"]
 
 

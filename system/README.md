@@ -32,6 +32,7 @@ Herramientas del sistema NexoraOS, distribucion Linux propia basada en Arch.
 | Nexora Session (P1) | nexora-session | session/ |
 | RAM < 500 MB | nexora-ramopt | ramopt/ |
 | Sigilo Tor | nexora-tor + nexora-stealth | tor/ |
+| Nexora Desktop (Fase 1) | nexora-sessiond + nexora-panel (Rust) | desktop-rs/ |
 
 ## Optimizacion de RAM (< 500 MB)
 
@@ -103,6 +104,23 @@ nexora-watchdog {once|run|status}.
   sonidos de eventos, notificaciones y no molestar, integracion con XFCE,
   preferencias de usuario persistidas en JSON y huella audiovisual propia con
   chime de arranque generado por el sistema (WAV 8 kHz generado internamente).
+
+## Nexora Desktop en Rust (sustitucion progresiva de XFCE)
+
+La reescritura completa de XFCE en Rust es un proyecto por fases (estrategia
+de sustitucion progresiva); no se declara sustituido nada que siga activo.
+
+- Fase 1 (implementada): nexora-sessiond, daemon en Rust sin dependencias
+  externas (std puro) que expone un socket Unix en
+  \$XDG_RUNTIME_DIR/nexora/sessiond.sock con comandos PING/STATUS/GET/SET y
+  pruebas unitarias integradas (cargo test); nexora-panel, barra de escritorio
+  en Rust + GTK3 (gtk crate 0.18) con menu de modos, indicador de sigilo,
+  notificaciones, reloj y acoplamiento Dock.
+- Fase 2 (pendiente): centro de ajustes GTK4/libadwaita, gestor de sesion,
+  compilador de xfwm4/xfconf a Rust.
+- Integracion: el flujo CI de escritorio compila ambos binarios y los publica
+  como artefacto; build.sh copia a la ISO cualquier binario precompilado en
+  desktop-rs/bin/.
 
 ## Estado y pendientes
 

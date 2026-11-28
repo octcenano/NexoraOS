@@ -84,6 +84,11 @@ y se gestiona por fases (seccion 16).
 ## 9. Nexora Desktop
 - Parcial: Nexora Session (Aura, audio y sonidos, notificaciones, integracion
   con XFCE, preferencias, huella audiovisual con chime propio).
+- Iniciado (Fase 1 de sustitucion progresiva): desktop-rs en Rust, con
+  nexora-sessiond (daemon std puro, socket Unix PING/STATUS/GET/SET, pruebas
+  unitarias en CI) y nexora-panel (barra GTK3 en Rust). La reescritura
+  completa de XFCE en Rust sigue por fases: nada se declara sustituido
+  mientras el componente original siga activo.
 - Todo lo demas pendiente: validacion GTK3, refinamiento XFCE, polkit, centros de
   actualizaciones y aplicaciones, integraciones visuales, monitorizacion,
   notificaciones inteligentes, accesibilidad, revision UX/UI, recuperacion de sesion.

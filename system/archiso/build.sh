@@ -30,6 +30,10 @@ if [[ $MODE == all || $MODE == assemble ]]; then
         --exclude 'work' --exclude 'out' "$ROOT/" "$PROFILE/airootfs/usr/lib/nexora/tools/"
   rsync -a "$ROOT/archiso/airootfs/" "$PROFILE/airootfs/"
   chmod +x "$PROFILE/airootfs/usr/local/bin/nexora-installer"
+  # Binarios Rust de Nexora Desktop si estan precompilados (desktop-rs/bin/)
+  if [[ -d "$ROOT/desktop-rs/bin" ]]; then
+    install -m 755 "$ROOT"/desktop-rs/bin/nexora-* "$PROFILE/airootfs/usr/local/bin/"
+  fi
   for b in "$PROFILE"/airootfs/usr/lib/nexora/tools/*/nexora-*; do
     [[ -e $b ]] || continue
     name=$(basename "$b")

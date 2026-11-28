@@ -1,0 +1,43 @@
+name: Nexora Desktop (Rust)
+
+on:
+  push:
+    branches: [main]
+    paths: ['system/desktop-rs/**']
+  pull_request:
+    paths: ['system/desktop-rs/**']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Dependencias GTK3
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libgtk-3-dev
+
+      - name: Pruebas de sessiond (std puro)
+        working-directory: system/desktop-rs
+        run: cargo test --release -p nexora-sessiond
+
+      - name: Compilar panel GTK3
+        working-directory: system/desktop-rs
+        run: cargo build --release -p nexora-panel
+
+      - name: Clippy (informativo, sin ocultar avisos)
+        working-directory: system/desktop-rs
+        run: cargo clippy --release 2>&1 | tail -20; test ${PIPESTATUS[0]} -eq 0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexora-desktop-binaries
+          path: |
+            system/desktop-rs/target/release/nexora-sessiond
+            system/desktop-rs/target/release/nexora-panel

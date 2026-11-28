@@ -1,5 +1,26 @@
 # Changelog
 
+## Beta 0.9.0 (2026-11-28)
+
+### Resumen
+
+Version beta coherente: ISO construida en CI, instalador propio, herramientas del sistema completas y Nexora Desktop Fase 1 en Rust. La fuente de version es `nexora/__init__.py` (`0.9.0-beta`), replicada en `defaults.json` y `PKGBUILD`. Como publicar: `docs/RELEASE.md`.
+
+### Añadido en este ciclo (0.5 a 0.9)
+
+- Instalador exclusivo `nexora-installer` (interactivo y `--auto`, menus, perfiles, sigilo, resumen; sustituye a archinstall): A/B en btrfs con `@root-b` identica desde el inicio, GRUB con respaldo, es_ES, registro en `/var/log`, y ISO con lista propia minima de 17 paquetes.
+- `nexora-nke` (nucleo adaptativo: unifica Sentinel/Guardian/Core, 5 modos, recuperacion automatica) y `nexora-watchdog` (supervision y reinicio de daemons); el instalador habilita NKE y watchdog.
+- P1 ampliacion: `nexora-av-console` (eventos, auditoria, cuarentena autorizada, integracion NetWall), `nexora-supervisor` (salud: bloqueos, huerfanos, recuperacion controlada, mantenimiento) y `nexora-session` (Aura, audio, notificaciones, escritorio, preferencias, huella audiovisual con chime propio).
+- Nexora Desktop Fase 1 en Rust: `nexora-sessiond` (demonio de sesion, std puro, con tests) y `nexora-panel` GTK3; CI de escritorio y integracion opcional en la ISO.
+
+### Corregido
+
+- NGNE: parser de ping con formato real (valores separados por barras); rutas de tc/pkexec/resolvectl inexistentes declaradas como no disponible; tests alineados con el contrato de restauracion verificada y fixture de `/proc/net/route` en little-endian.
+- `nexora-ramopt`: la escritura en /etc ocurre solo en apply; status/report/trim no tocan nada sin root.
+- `nexora-doctor`: binarios ausentes (pacman/systemctl) manejados con elegancia en hosts no Arch; sin traceback.
+- `nexora-sessiond`: compilacion corregida (E0308 en el match de argumentos).
+- Repositorio: `.gitignore` nuevo y `Cargo.lock` versionado.
+
 ## Correcciones de CI y calidad (2026-11-28)
 
 ### Corregido

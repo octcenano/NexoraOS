@@ -27,9 +27,10 @@
 
 - Dashboard, centro de agentes, centro de perfiles y centro de IA sobre el modelo de estado existente (render_layout). Sin implementación todavía.
 
-## Fase 5 — Distribución (pendiente)
+## Fase 5 — Distribución (en curso)
 
-- ISO reproducible verificada en CI, arranque probado en QEMU, instalador guiado, configuración regional española.
+- Hecho: ISO reproducible construida en CI en cada push, instalador guiado propio (`nexora-installer`) y configuración regional española.
+- Pendiente: arranque probado en QEMU y en hardware real, e instalación completa verificada. Checklist de release: `docs/RELEASE.md`.
 
 ## Notas de reorganización
 

@@ -1,7 +1,7 @@
 # Maintainer: ciberseguridad31 <ciberseguridad31@users.noreply.github.com>
 # NEXORA OS - nucleo adaptativo, agentes y Nexora Desktop
 pkgname=nexora-os
-pkgver=0.4.0
+pkgver=0.9.0
 pkgrel=1
 pkgdesc="NEXORA OS: nucleo adaptativo con agentes, perfiles, NKE y Nexora Desktop"
 arch=(any)

@@ -256,12 +256,16 @@ class NetworkDiagnostics:
                         except ValueError:
                             pass
             if "min/avg/max" in line and "=" in line:
+                # ping imprime "rtt min/avg/max/mdev = 0.9/1.2/2.0/0.3 ms":
+                # los cuatro valores van separados por barras en un token.
                 values = line.split("=", 1)[1].split()
-                if len(values) >= 4:
-                    try:
-                        rtt = [float(v) for v in values[:4]]
-                    except ValueError:
-                        rtt = None
+                if values:
+                    fields = values[0].split("/")
+                    if len(fields) >= 4:
+                        try:
+                            rtt = [float(v) for v in fields[:4]]
+                        except ValueError:
+                            rtt = None
         entry: Dict[str, Any] = {
             "target": target, "packets_sent": n, "loss_pct": loss,
             "returncode": proc.returncode,

@@ -1,5 +1,15 @@
 # Changelog
 
+## Correcciones de CI y calidad (2026-11-28)
+
+### Corregido
+- NGNE (`nexora/gaming/network`): el parser de ping leía el rtt como tokens separados por espacios, pero ping real imprime `min/avg/max/mdev` separado por barras; `avg_ms` y `jitter_ms` salían siempre vacíos. Ahora se parsea el formato real.
+- NGNE: las rutas de `tc`, `pkexec` y `resolvectl` configuradas pero inexistentes se usaban igualmente y el fallo aparecía tarde (en el ejecutor). Ahora se resuelven con comprobación de existencia y el estado se declara `unavailable`.
+- Tests de NGNE desalineados con el contrato real: fixture de gateway en big-endian (el kernel imprime `/proc/net/route` en little-endian: 192.168.1.1 → `0101A8C0`), helper `make_diag` que duplicaba `ping_path` al sobrescribirlo, índices de argv que no contaban la lectura previa de la cola, guion DNS que esperaba `revert` en lugar de la restauración verificada con los servidores previos, y motor sin guion para la lectura de `tc` en `diagnose`.
+- `nexora-ramopt`: `status` y `report` ejecutaban `mkdir` en `/etc/systemd` al arrancar y fallaban sin root; la escritura ahora ocurre solo en `apply`.
+- `nexora-sessiond`: el `match` sobre `&[String]` contra patrones `&str` no compilaba (E0308); convertido a `&str` antes del `match`.
+- Repositorio: `.gitignore` nuevo para artefactos de build (`__pycache__`, `target/`, ISO, logs de CI) y `Cargo.lock` versionado para los binarios de `system/desktop-rs`.
+
 ## Beta 0.4.0: cierre de beta y procesos (2026-11-12)
 
 ### CI/CD

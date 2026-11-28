@@ -137,7 +137,9 @@ def make_env(tmp):
     os.makedirs(os.path.dirname(route), exist_ok=True)
     with open(route, "w", encoding="utf-8") as fh:
         fh.write("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n")
-        fh.write("eth0\t00000000\tC0A80101\t0003\t0\t0\t100\t00000000\t0\t0\t0\n")
+        # Gateway en hex little-endian como lo imprime el kernel en
+        # /proc/net/route: 192.168.1.1 -> 0101A8C0.
+        fh.write("eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n")
         fh.write("wlan0\t00000000\t00000000\t0001\t0\t0\t600\t00000000\t0\t0\t0\n")
 
     wireless = os.path.join(tmp, "proc", "net", "wireless")
@@ -165,11 +167,14 @@ def make_env(tmp):
 
 
 def make_diag(env, runner=None, iw_path=None, **kw):
-    return NetworkDiagnostics(
+    params = dict(
         sys_net=env["sys_net"], route_path=env["route"],
         wireless_path=env["wireless"], resolv_path=env["resolv"],
-        runner=runner, ping_path=env["ping"], iw_path=iw_path, **kw
+        runner=runner, iw_path=iw_path,
     )
+    params.setdefault("ping_path", env["ping"])
+    params.update(kw)
+    return NetworkDiagnostics(**params)
 
 
 def make_tools(tmp):
@@ -480,7 +485,7 @@ class OptimizerTests(unittest.TestCase):
         mod = r["modification"]
         self.assertEqual(mod["previous_kind"], "noqueue")
         self.assertEqual(mod["state"], "applied")
-        self.assertEqual(runner.calls[0], [self.pk, self.tc, "qdisc", "replace",
+        self.assertEqual(runner.calls[1], [self.pk, self.tc, "qdisc", "replace",
                                            "dev", "eth0", "root", "fq_codel"])
 
     def test_apply_sin_lectura_previa_no_toca_nada(self):
@@ -539,7 +544,7 @@ class OptimizerTests(unittest.TestCase):
                             params={"bandwidth": "50mbit", "diffserv": "diffserv4"},
                             user_approved=True)
         self.assertEqual(r["state"], "ok")
-        self.assertEqual(runner.calls[0][-4:], ["cake", "bandwidth", "50mbit", "diffserv4"])
+        self.assertEqual(runner.calls[1][-4:], ["cake", "bandwidth", "50mbit", "diffserv4"])
 
     def test_undo_sin_modificaciones_es_no_disponible(self):
         opt = self._opt(QueueFakeRunner())
@@ -615,7 +620,8 @@ class DnsTests(unittest.TestCase):
         runner = QueueFakeRunner()
         runner.queue("dns eth0", rc=0)                      # aplicar
         runner.queue("dns eth0", out="Link 2 (eth0):\n")    # verificación: vacío
-        runner.queue("revert", rc=0)                        # restauración
+        runner.queue("dns eth0", rc=0)                      # restauración con los servidores previos
+        runner.queue("dns eth0", out="Link 2 (eth0): 1.1.1.1 8.8.8.8\n")  # verificación de la restauración
         dns = self._dns(runner)
         r = dns.set_servers("eth0", ["9.9.9.9"], user_approved=True)
         self.assertEqual(r["state"], "error")
@@ -694,7 +700,9 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(u3["state"], "unavailable")
 
     def test_health_check_y_diagnose(self):
-        engine = make_engine(self.env)
+        opt_runner = QueueFakeRunner()
+        opt_runner.queue("qdisc show", out=SHOW_NOQUEUE)
+        engine = make_engine(self.env, opt_runner=opt_runner)
         self.assertTrue(engine.health_check())
         d = engine.diagnose()
         self.assertIn("latency", d["diagnostics"])

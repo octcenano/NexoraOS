@@ -67,10 +67,14 @@ class QueueOptimizer:
 
     # -- rutas de herramientas -------------------------------------------------
     def tc_path(self) -> Optional[str]:
-        return self._tc_path or shutil.which("tc")
+        if self._tc_path:
+            return self._tc_path if os.path.exists(self._tc_path) else None
+        return shutil.which("tc")
 
     def pkexec_path(self) -> Optional[str]:
-        return self._pkexec_path or shutil.which("pkexec")
+        if self._pkexec_path:
+            return self._pkexec_path if os.path.exists(self._pkexec_path) else None
+        return shutil.which("pkexec")
 
     # -- observación -------------------------------------------------------------
     def current_qdisc(self, iface: str) -> Dict[str, Any]:
@@ -265,10 +269,14 @@ class DnsOptimizer:
         self._seq = 0
 
     def resolvectl_path(self) -> Optional[str]:
-        return self._resolvectl_path or shutil.which("resolvectl")
+        if self._resolvectl_path:
+            return self._resolvectl_path if os.path.exists(self._resolvectl_path) else None
+        return shutil.which("resolvectl")
 
     def pkexec_path(self) -> Optional[str]:
-        return self._pkexec_path or shutil.which("pkexec")
+        if self._pkexec_path:
+            return self._pkexec_path if os.path.exists(self._pkexec_path) else None
+        return shutil.which("pkexec")
 
     def current(self) -> Dict[str, Any]:
         """Servidores DNS declarados en resolv.conf (solo lectura)."""

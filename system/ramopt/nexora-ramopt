@@ -8,7 +8,8 @@
 #   5. Indexacion de Lens y escaneos del antivirus limitados a momentos de baja carga.
 set -euo pipefail
 LIMITS_DIR=/etc/systemd/system.conf.d
-mkdir -p "$LIMITS_DIR" /etc/systemd/system/nexora-sentinel.service.d
+# La escritura en /etc solo ocurre al aplicar: status/report/trim son de
+# solo lectura y no deben fallar (ni tocar nada) sin root.
 
 report() {
   if command -v free >/dev/null 2>&1; then
@@ -23,6 +24,8 @@ report() {
 }
 
 apply() {
+  mkdir -p "$LIMITS_DIR" /etc/systemd/system/nexora-sentinel.service.d
+
   # 1. zram-generator: swap comprimido en RAM
   mkdir -p /etc/systemd
   cat > /etc/systemd/zram-generator.conf <<ZRAM

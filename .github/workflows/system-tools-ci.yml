@@ -48,6 +48,6 @@ jobs:
           python3 blueprint/nexora-blueprint --help
           # Sin argumentos: 0 sin incidencias, 1 con incidencias (normal en
           # un runner ajeno a Arch), 2 de uso. Nunca un traceback.
-          python3 doctor/nexora-doctor; test $? -le 2
+          python3 doctor/nexora-doctor || test $? -le 2
           python3 guardian/nexora-guardian || test $? -eq 2
           python3 lens/nexora-lens || test $? -eq 2

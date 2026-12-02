@@ -1,6 +1,7 @@
-# Lista de paquetes PROPIA y MINIMA de la ISO NexoraOS (sustituye por completo
-# a la del releng). Solo lo necesario para arrancar, tener red, instalar y
-# ejecutar las herramientas: sin archinstall ni utilidades ajenas.
+# Lista de paquetes PROPIA de la ISO NexoraOS (sustituye a la del releng).
+# Sin archinstall ni utilidades ajenas: arrancar, red, escritorio, instalar
+# y ejecutar las herramientas NexoraOS.
+# --- base y arranque
 base
 linux
 linux-firmware
@@ -11,10 +12,30 @@ mkinitcpio-archiso
 syslinux
 mtools
 squashfs-tools
+grub
+efibootmgr
 arch-install-scripts
+# --- red y almacenamiento
 networkmanager
 btrfs-progs
 dosfstools
+# --- consola y scripts
 jq
 python
+python-pip
 zsh
+nano
+# --- escritorio: XFCE + capa Nexora (GTK3) e inicio de sesion
+xorg-server
+xfce4
+xfce4-terminal
+thunar
+network-manager-applet
+xfce4-power-manager
+lightdm
+lightdm-gtk-greeter
+gtk3
+python-gobject
+libnotify
+pipewire
+pipewire-pulse

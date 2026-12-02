@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Nexora Panel
+Comment=Barra de Nexora Desktop (Rust)
+Exec=nexora-panel
+TryExec=nexora-panel
+Terminal=false
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

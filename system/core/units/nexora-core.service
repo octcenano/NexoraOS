@@ -6,7 +6,7 @@ Before=sysinit.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/nexora-core activate
+ExecStart=/usr/lib/nexora/core/nexora-core activate
 
 [Install]
 WantedBy=sysinit.target

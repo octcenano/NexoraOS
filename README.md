@@ -15,8 +15,8 @@ Entorno modular de agentes (plano de control en Python) pensado para convertirse
 | Motor IA local | Ollama y OpenAI-compatible implementados contra loopback; probado con transporte falso en tests y con mock. No probado contra Ollama real |
 | Bóveda de secretos | Memoria por defecto; keyring del SO si python-keyring está disponible. Sin secretos en texto plano |
 | Watchdog | Implementado (pasada única, diagnóstico, bucle acotado). Unidad systemd incluida, no verificada en un sistema real |
-| ISO live (archiso) | ISO construida en CI (workflow ISO NexoraOS, mkarchiso en contenedor privilegiado) y sha256 publicado. Arranque NO verificado aún en QEMU o hardware |
-| Instalador | `nexora-installer` propio (interactivo y `--auto`, A/B en btrfs con `@root-b` desde el inicio, GRUB con respaldo, es_ES, registro en /var/log), incluido en la ISO; sustituye a archinstall. Sin instalador gráfico. Verificación en máquina real pendiente |
+| ISO live (archiso) | Perfil canónico `system/archiso` (ensamblado desde releng): base + XFCE + LightDM + capa Nexora + CLI `nexora` instalada; ISO construida en CI con sha256 (workflow ISO NexoraOS). Arranque e instalación en QEMU automatizados (workflow `Distro Test NexoraOS`, bajo demanda, y `scripts/test-*.sh`); primera ejecución E2E pendiente |
+| Instalador | `nexora-installer` propio (interactivo y `--auto --yes` con `--password` obligatoria): Btrfs A/B `@root-a/@root-b/@home` idéntica desde el inicio, GRUB con respaldo, usuario + sudo/wheel, zram, escritorio XFCE + LightDM, recuperación ante fallos con registro en /var/log. Sustituye a archinstall. Sin instalador gráfico. Validación E2E pendiente de primera ejecución |
 | Sistema (nexora-*) | Herramientas del sistema: Core, NetWall, Vault, Privacy, Perf, RamOpt, Tor/Stealth, HWProfile, Sentinel (antivirus + av-console), NKE, Watchdog, Supervisor, Session, Doctor, Blueprint, Lens, App-Time. Humo probado en CI |
 
 ## Instalación rápida (desarrollo)
@@ -76,6 +76,7 @@ Solo se aceptan endpoints de loopback salvo `allow_remote=true` explícito. Nexo
 - `docs/DESKTOP.md` (Nexora Desktop e integración XFCE)
 - `docs/DEVELOPMENT.md` (desarrollo y pruebas)
 - `docs/DIAGNOSTICS.md` (diagnóstico y watchdog)
+- `docs/DISTRO-VALIDATION.md` (pruebas reproducibles de la distribución)
 - `docs/QA_REPORT.md` (informe de calidad)
 - `docs/RELEASE.md` (cómo sacar la beta y la v1)
 - `docs/ROADMAP.md` (plan)

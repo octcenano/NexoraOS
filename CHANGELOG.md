@@ -1,5 +1,29 @@
 # Changelog
 
+## Estabilizacion de distribucion (rama `vibe/estabilizacion-distro`)
+
+### Corregido (instalacion, critico)
+
+- `nexora-installer`: el modo `--auto --yes` ya es desatendido de verdad: contrasena obligatoria via `--password` (antes caia en un `passwd` interactivo que bloqueaba la instalacion).
+- `nexora-installer`: `sudo` estaba ausente de la lista de paquetes aunque se creaba `/etc/sudoers.d/wheel`; anadido. Anadidos tambien `zram-generator` (+ `/etc/systemd/zram-generator.conf`) en lugar de habilitar a ciegas `systemd-zram-setup@zram0` (unidad que no existia y abortaba el instalador por `set -e`).
+- `nexora-installer`: layout normalizado. Antes copiaba el arbol del repo y las rutas de unidades (`tools/sentinel/...`) y los enlaces (`tools/*/nexora-*`) no coincidian: los `cp` fallaban y el instalador moria tras pacstrap. Ahora `system/` es la fuente canonica (`/usr/lib/nexora/tools/<componente>/`) con enlaces de compatibilidad `/usr/lib/nexora/<componente>` y CLI en `/usr/local/bin`.
+- `nexora-installer`: instalacion real de la CLI Python `nexora` en el destino (wheel incluido en la ISO; antes no se instalaba).
+- GRUB: entrada de respaldo `@root-b` corregida (antes apuntaba a `/boot/vmlinuz-linux` dentro de btrfs sin prefijo de subvolumen: no arrancaba). Ahora resuelve por modo: UEFI busca el ESP (kernel compartido) y BIOS usa `/@root-b/boot/...`; microcode incluido.
+- Recuperacion: trap de salida que imprime las ultimas lineas del registro y desmonta `/mnt` ante cualquier fallo; limpieza de firmas previas del disco (`wipefs`); habilitacion tolerante de unidades (una unidad ausente ya no aborta la instalacion).
+- Escritorio: el instalador instala XFCE + LightDM + capa Nexora (tema, autostart) y habilita LightDM; `nexora-core.service` (activacion A/B) ahora se copia y habilita (antes su unidad apuntaba a `/usr/bin/nexora-core`, ruta inexistente, y no se copiaba).
+- Consola serial: la ISO lleva `console=ttyS0,115200` y autologin root por serial (instalacion y pruebas headless).
+
+### Corregido (integracion y duplicados)
+
+- Un solo perfil ISO y un solo pipeline: retirado el perfil legacy `packaging/archiso` (con el instalador antiguo `install-nexora.sh` ya retirado y version 0.4.0); `scripts/build-iso.sh` usa el perfil canonico; el job `iso-build` de CI valida la fuente y `iso.yml` construye la ISO.
+- Unidades systemd: `nexora-core.service` corregido; retirada `nexora-watchdog.user.service` (duplicada del watchdog del sistema); PKGBUILD `nexoraos-tools` actualizado (0.9.0): incluye NKE/watchdog/session, instala todas las unidades y crea enlaces en `/usr/bin`.
+- Version de la ISO sincronizada con `nexora/__init__.py` (0.9.0-beta) y `install_dir=nexora`.
+
+### Anadido
+
+- Pruebas reproducibles de distribucion: `scripts/test-iso-boot.sh` (arranque UEFI/BIOS en QEMU) y `scripts/test-install-qemu.sh` (instalacion desatendida completa + primer arranque + red + paquetes + RAM), workflow `Distro Test NexoraOS` (bajo demanda) y `docs/DISTRO-VALIDATION.md`.
+- Autostart de Nexora Desktop Rust (`nexora-sessiond`, `nexora-panel`) con TryExec, de modo que solo se activan si los binarios estan presentes.
+
 ## Beta 0.9.0 (2026-11-28)
 
 ### Resumen

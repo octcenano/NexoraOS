@@ -1,5 +1,18 @@
 # Changelog
 
+## Correccion de errores funcionales (rama `vibe/estabilizacion-distro`)
+
+### Corregido
+
+- `nexora-core update` no funcionaba desde la ranura A (caso normal tras instalar): la seleccion de ranura usaba un `[[ ]] &&` que abortaba con `set -e` cuando la condicion era falsa. Ademas, el snapshot usaba rutas `/@root-x` que no existen desde un sistema arrancado con `rootflags=subvol=@root-a`; ahora monta el top-level btrfs (`subvolid=5`) para crear la ranura y ejecuta `pacman -Syu` dentro de la ranura nueva.
+- `nexora-core activate` concilia ahora la ranura activa con la realmente arrancada (`rootflags=subvol=@root-*` en `/proc/cmdline`): arrancar la entrada de respaldo `@root-b` promueve esa ranura; ya no marca como activa una ranura que no se esta ejecutando.
+- Instalador: `GRUB_DEFAULT=saved` + `GRUB_SAVEDEFAULT=true`, de modo que arrancar una vez la ranura de respaldo la convierte en predeterminada (cambio de ranura persistente).
+- `nexora-hwprofile`: si `/etc/nexora/hwprofile.conf` no existe (lo normal), el `[[ -f ]] && source` abortaba el script con `set -e`; `nexora-perf <perfil>` fallaba siempre. Ahora el fichero opcional solo se carga si existe.
+- `nexora-cell`: el bucle de busqueda de manifiesto abortaba cuando no habia manifiesto (caso normal); ahora solo se ejecuta con manifiesto o con los valores por defecto.
+- `nexora-stealth.service` usaba `%I` sin ser plantilla (la instancia quedaba vacia y el oneshot fallaba): convertida en plantilla `nexora-stealth@.service`; el instalador habilita `nexora-stealth@<nivel>` cuando se elige sigilo.
+- `nexora-doctor.timer` referenciaba un servicio inexistente: anadido `nexora-doctor.service` (oneshot, con `SuccessExitStatus=1` porque el exit 1 significa "incidencias informadas", no fallo de la unidad).
+- Pruebas QEMU: instalacion de `qemu-utils` (`qemu-img`) en el workflow; esperas de arranque ampliadas para TCG (1-3 min en live, 90 s antes del login en el sistema instalado).
+
 ## Estabilizacion de distribucion (rama `vibe/estabilizacion-distro`)
 
 ### Corregido (instalacion, critico)

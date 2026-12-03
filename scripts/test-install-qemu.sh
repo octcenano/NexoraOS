@@ -52,15 +52,18 @@ fi
 echo "[install-test] fase 1/3: instalacion desatendida (--auto --yes)"
 {
   # Autologin root por serial; se ejecuta el instalador sobre /dev/vda.
+  # El arranque del live en TCG puede tardar 1-3 min: se espera antes de
+  # enviar el comando (enviarlo antes no tiene efecto y repetirlo seria
+  # peligroso: reejecutaria el particionado).
   printf '\n'
-  sleep 25
+  sleep 120
   printf 'nexora-installer --auto /dev/vda --yes --user %s --password %s --profile office\n' "$USER_NX" "$PASS_NX"
-  sleep 1500
+  sleep 1800
   printf 'systemctl --failed --no-legend; echo INSTALL-MARK-$?\n'
   sleep 5
   printf 'poweroff\n'
   sleep 30
-} | timeout 1800 qemu-system-x86_64 "${QEMU_ARGS[@]}" \
+} | timeout 2100 qemu-system-x86_64 "${QEMU_ARGS[@]}" \
     -drive file="$ISO",media=cdrom,readonly=on \
     -serial stdio 2>&1 | tee "$LOG" || true
 
@@ -72,11 +75,12 @@ echo "[install-test] instalador completado."
 
 echo "[install-test] fase 2/3: primer arranque del sistema instalado"
 {
-  sleep 30
+  # GRUB + systemd en TCG: espera generosa antes del login.
+  sleep 90
   printf '%s\n' "$USER_NX"
-  sleep 10
+  sleep 15
   printf '%s\n' "$PASS_NX"
-  sleep 20
+  sleep 30
   printf 'systemctl --failed --no-legend | wc -l; echo FIRSTBOOT-MARK\n'
   sleep 10
   printf 'nexora health 2>&1 | head -5; echo HEALTH-MARK\n'

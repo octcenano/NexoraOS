@@ -8,7 +8,7 @@ APP=${1:?uso: nexora-cell <app> [args...]}
 shift || true
 manifest=""
 for cand in "$HOME/.config/nexora/cells/$APP.cell" "/etc/nexora/cells/$APP.cell"; do
-  [[ -f $cand ]] && manifest=$cand && break
+  if [[ -f $cand ]]; then manifest=$cand; break; fi
 done
 net=true; fs_args=()
 if [[ -n $manifest ]]; then

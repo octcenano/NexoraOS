@@ -2,7 +2,8 @@
 # nexora-hwprofile: deteccion de hardware y sysctl por perfil (game|ai|office|meteo).
 set -euo pipefail
 CONF=/etc/nexora/hwprofile.conf
-[[ -f $CONF ]] && source "$CONF"
+# shellcheck disable=SC1090
+if [[ -f $CONF ]]; then source "$CONF"; fi
 
 detect() {
   local v

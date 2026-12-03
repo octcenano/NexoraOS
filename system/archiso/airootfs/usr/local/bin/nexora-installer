@@ -250,7 +250,7 @@ for udir in /mnt/usr/lib/nexora/tools/*/units; do
 done
 shopt -u nullglob
 mkdir -p /mnt/var/lib/nexora/core
-echo '{"active":"a","previous":"a","boot_count":0}' > /mnt/var/lib/nexora/core/state.json
+echo '{"active":"a","previous":null,"boot_count":0}' > /mnt/var/lib/nexora/core/state.json
 
 # ---------------------------------------------------------- 6. Configuracion
 log "6/6 configurando el sistema"
@@ -299,6 +299,7 @@ if [[ -n $STEALTH_NX ]]; then
   install -m 644 /mnt/usr/lib/nexora/tools/tor/torrc.nexora /mnt/etc/tor/torrc
   echo "$STEALTH_NX" > /mnt/var/lib/nexora/stealth/level
   arch-chroot /mnt systemctl enable tor.service 2>/dev/null || true
+  arch-chroot /mnt systemctl enable "nexora-stealth@$STEALTH_NX.service" 2>/dev/null || true
 fi
 
 log "instantanea identica en @root-b (rollback valido desde el inicio)"
@@ -337,6 +338,12 @@ GRUB
 fi
 chmod +x /mnt/etc/grub.d/40_nexora_ab
 arch-chroot /mnt bash -e <<GRUBCHROOT
+# Cambio de ranura A/B persistente: arrancar una vez la entrada de respaldo
+# la guarda como predeterminada (GRUB_SAVEDEFAULT).
+grep -q '^GRUB_DEFAULT=' /etc/default/grub \
+  && sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=saved/' /etc/default/grub \
+  || echo 'GRUB_DEFAULT=saved' >> /etc/default/grub
+grep -q '^GRUB_SAVEDEFAULT=' /etc/default/grub || echo 'GRUB_SAVEDEFAULT=true' >> /etc/default/grub
 if [[ "$BOOT" == uefi ]]; then
   grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=NexoraOS
 else

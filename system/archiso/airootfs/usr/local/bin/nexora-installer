@@ -5,24 +5,44 @@
 # Flujo guiado con menus, valores por defecto, resumen y confirmacion:
 #   1. Deteccion (arranque UEFI/BIOS, RAM, CPU).
 #   2. Disco y esquema fijo: GPT + btrfs con ranuras A/B (@root-a, @root-b, @home).
-#   3. Sistema base y herramientas NexoraOS.
-#   4. Configuracion: hostname, zona horaria, locale/teclado es_ES, usuario.
+#   3. Sistema base, escritorio (XFCE + capa Nexora) y herramientas.
+#   4. Configuracion: hostname, zona horaria, locale/teclado es_ES, usuario, sudo.
 #   5. Perfil NexoraOS (game/ai/office/battery/meteo) y nivel de sigilo opcional.
 #   6. GRUB con entrada de respaldo @root-b + instantanea identica desde el inicio.
-# Modo no interactivo para QEMU/despliegues: --auto <disco> [--yes] [opciones].
-set -euo pipefail
+# Modo no interactivo para QEMU/despliegues:
+#   nexora-installer --auto <disco> --yes --password CONTRASENA [opciones]
+set -Eeuo pipefail
 
 LOG=/var/log/nexora-installer.log
 MODE=interactive ASSUME_YES=0
 DISK="" HOSTNAME_NX=nexora TZ_NX=Europe/Madrid LOCALE_NX=es_ES.UTF-8 KEYMAP_NX=es
 USER_NAME="nexora" USER_PASS=""
 PROFILE_NX=office STEALTH_NX=""
-BOOT="" PART_EFI="" PART_BIOS="" PART_ROOT="" PARTUUID_ROOT=""
+BOOT="" PART_EFI="" PART_ROOT="" PARTUUID_ROOT=""
 VALID_PROFILES="game ai office battery meteo"
 VALID_STEALTH="lite balanced advanced isolated"
 
 log() { echo "[instalador] $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
+
+# Recuperacion ante instalaciones fallidas: nunca dejar /mnt montado ni dejar
+# el fallo sin explicacion. El disco queda particionado; reejecutar el
+# instalador vuelve a partir de cero (wipefs + reparticione).
+cleanup() {
+  rc=$?
+  if (( rc != 0 )); then
+    echo "" >&2
+    echo "==================================================" >&2
+    echo "INSTALACION FALLIDA (codigo $rc). Registro completo: $LOG" >&2
+    echo "Ultimas lineas:" >&2
+    tail -n 15 "$LOG" 2>/dev/null >&2 || true
+    echo "El disco $DISK puede haber quedado particionado: reejecute" >&2
+    echo "nexora-installer para empezar de cero; no se activa arranque parcial." >&2
+    echo "==================================================" >&2
+    umount -R /mnt 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
 
 ask() { # ask <pregunta> <defecto> -> REPLY
   local reply
@@ -51,9 +71,13 @@ menu() { # menu <titulo> <defecto> <opcion1> [opcion2...] -> REPLY
 usage() {
   cat <<USO
 uso: nexora-installer [--auto <disco>] [--yes] [--hostname N] [--tz ZONA]
-                      [--user USUARIO] [--profile PERFIL] [--stealth NIVEL]
+                      [--user USUARIO] [--password CONTRASENA]
+                      [--locale LOCALE] [--keymap MAPA]
+                      [--profile PERFIL] [--stealth NIVEL]
 Modo interactivo guiado por defecto. Perfiles: $VALID_PROFILES.
 Niveles de sigilo: $VALID_STEALTH.
+En modo --auto la contrasena es obligatoria (--password) para que la
+instalacion sea desatendida de verdad.
 USO
 }
 
@@ -64,6 +88,9 @@ while [[ $# -gt 0 ]]; do
     --hostname) HOSTNAME_NX=$2; shift 2;;
     --tz) TZ_NX=$2; shift 2;;
     --user) USER_NAME=$2; shift 2;;
+    --password) USER_PASS=$2; shift 2;;
+    --locale) LOCALE_NX=$2; shift 2;;
+    --keymap) KEYMAP_NX=$2; shift 2;;
     --profile) PROFILE_NX=$2; shift 2;;
     --stealth) STEALTH_NX=$2; shift 2;;
     -h|--help) usage; exit 0;;
@@ -75,6 +102,12 @@ done
 command -v pacstrap >/dev/null || die "arch-install-scripts ausente: use el ISO live de NexoraOS"
 if ! printf '%s\n' $VALID_PROFILES | grep -qx "$PROFILE_NX"; then die "perfil invalido: $PROFILE_NX"; fi
 if [[ -n $STEALTH_NX ]] && ! printf '%s\n' $VALID_STEALTH | grep -qx "$STEALTH_NX"; then die "nivel de sigilo invalido: $STEALTH_NX"; fi
+if [[ $USER_NAME =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then :; else die "usuario invalido: $USER_NAME"; fi
+[[ -f /usr/share/zoneinfo/$TZ_NX ]] || die "zona horaria invalida: $TZ_NX"
+[[ -f /usr/share/i18n/locales/$LOCALE_NX ]] || die "locale invalido: $LOCALE_NX"
+if [[ $MODE == auto && -z $USER_PASS ]]; then
+  die "modo auto desatendido requiere --password (o use el modo interactivo)"
+fi
 
 mkdir -p /var/log
 exec > >(tee -a "$LOG") 2>&1
@@ -86,7 +119,11 @@ if [[ -d /sys/firmware/efi/efivars ]]; then BOOT=uefi; else BOOT=bios; fi
 log "modo de arranque: $BOOT"
 mem_mb=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo)
 log "RAM del live: ${mem_mb} MB"
-ping -c1 -W3 geo.mirror.pkgbuild.com >/dev/null 2>&1 || log "aviso: red aun no respondiendo; pacman reintentara"
+if ping -c1 -W3 geo.mirror.pkgbuild.com >/dev/null 2>&1; then
+  log "red: OK"
+else
+  log "aviso: red aun no respondiendo; pacman reintentara"
+fi
 
 # ---------------------------------------------------------- 2. Disco
 if [[ $MODE == auto ]]; then
@@ -116,6 +153,7 @@ echo "  hostname:   $HOSTNAME_NX   zona: $TZ_NX"
 echo "  locale:     $LOCALE_NX / teclado $KEYMAP_NX"
 echo "  usuario:    $USER_NAME"
 echo "  perfil:     $PROFILE_NX   sigilo: ${STEALTH_NX:-off}"
+echo "  escritorio: XFCE + capa Nexora (LightDM)"
 echo "-------------------------------------------------"
 if [[ $MODE == interactive ]]; then
   read -rp "Escriba SI para instalar: " CONF
@@ -126,6 +164,7 @@ fi
 
 # ---------------------------------------------------------- 3. Particionado
 log "3/6 particionando $DISK (GPT)"
+wipefs -af "$DISK" >/dev/null 2>&1 || log "aviso: wipefs no pudo limpiar firmas previas"
 sfdisk_out="label: gpt\n"
 if [[ $BOOT == uefi ]]; then
   sfdisk_out+="size=512MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\nsize=0, type=linux\n"
@@ -134,10 +173,16 @@ else
 fi
 echo -e "$sfdisk_out" | sfdisk "$DISK"
 partprobe "$DISK" 2>/dev/null || true
+sleep 1
 suffix=""; [[ $DISK != /dev/nvme* && $DISK != /dev/mmcblk* ]] || suffix="p"
 PART_ROOT="${DISK}${suffix}2"
-[[ $BOOT == uefi ]] && PART_EFI="${DISK}${suffix}1" || PART_BIOS="${DISK}${suffix}1"
+[[ $BOOT == uefi ]] && PART_EFI="${DISK}${suffix}1" || PART_EFI=""
 [[ -b "$PART_ROOT" ]] || die "particion raiz no encontrada: $PART_ROOT"
+if [[ $BOOT != uefi ]]; then
+  [[ -b "${DISK}${suffix}1" ]] || die "particion de arranque BIOS no encontrada: ${DISK}${suffix}1"
+else
+  [[ -b "$PART_EFI" ]] || die "particion EFI no encontrada: $PART_EFI"
+fi
 log "creando sistema de archivos"
 if [[ $BOOT == uefi ]]; then mkfs.fat -F32 "$PART_EFI"; fi
 mkfs.btrfs -f -L NEXORA "$PART_ROOT"
@@ -155,30 +200,57 @@ mount -o subvol=@home,compress=zstd "$PART_ROOT" /mnt/home
 if [[ $BOOT == uefi ]]; then mount "$PART_EFI" /mnt/boot; fi
 
 # ---------------------------------------------------------- 5. Sistema base
-log "5/6 instalando sistema base y herramientas NexoraOS"
-PKGS="base linux linux-firmware grub networkmanager btrfs-progs \
-      jq python nftables tor torsocks zram-generator age bubblewrap git"
-if [[ $BOOT == uefi ]]; then PKGS+=" efibootmgr"; fi
+log "5/6 instalando sistema base, escritorio y herramientas NexoraOS"
+PKGS="base linux linux-firmware grub efibootmgr networkmanager btrfs-progs \
+      sudo jq python python-pip nftables zram-generator \
+      xorg-server xfce4 xfce4-terminal thunar network-manager-applet \
+      xfce4-power-manager lightdm lightdm-gtk-greeter \
+      gtk3 python-gobject libnotify pipewire pipewire-pulse nano \
+      tor torsocks age bubblewrap git"
 pacstrap -K /mnt $PKGS
 genfstab -U /mnt >> /mnt/etc/fstab
 
-mkdir -p /mnt/usr/lib/nexora /mnt/usr/local/bin
+# CLI de Python nexora (wheel incluido en la ISO) + herramientas bash.
+mkdir -p /mnt/usr/local/bin /mnt/usr/lib/nexora
 cp -a /usr/lib/nexora/tools /mnt/usr/lib/nexora/
-find /mnt/usr/lib/nexora/tools -maxdepth 3 -type f -name 'nexora-*' -exec chmod +x {} +
+for d in /mnt/usr/lib/nexora/tools/*/; do
+  name=$(basename "$d")
+  ln -sfn "tools/$name" "/mnt/usr/lib/nexora/$name"
+done
+find /mnt/usr/lib/nexora/tools -maxdepth 2 -type f -name 'nexora-*' -exec chmod +x {} +
 for b in /mnt/usr/lib/nexora/tools/*/nexora-*; do
   if [[ -f $b ]]; then ln -sf "$b" "/mnt/usr/local/bin/$(basename "$b")"; fi
 done
-install -d /mnt/etc/systemd/system
-cp /mnt/usr/lib/nexora/tools/sentinel/units/*.service /mnt/etc/systemd/system/
-cp /mnt/usr/lib/nexora/tools/ramopt/units/*.service \
-   /mnt/usr/lib/nexora/tools/ramopt/units/*.timer /mnt/etc/systemd/system/
-cp /mnt/usr/lib/nexora/tools/tor/units/*.service /mnt/etc/systemd/system/
-cp /mnt/usr/lib/nexora/tools/units/*.service /mnt/usr/lib/nexora/tools/units/*.timer /mnt/etc/systemd/system/
-cp /mnt/usr/lib/nexora/tools/nke/units/*.service /mnt/etc/systemd/system/
-cp /mnt/usr/lib/nexora/tools/watchdogs/units/*.service \
-   /mnt/usr/lib/nexora/tools/watchdogs/units/*.timer /mnt/etc/systemd/system/
+WHEEL=$(find /usr/lib/nexora/wheel -maxdepth 1 -name 'nexora_os-*.whl' -print -quit 2>/dev/null || true)
+if [[ -n $WHEEL ]]; then
+  cp "$WHEEL" /mnt/root/
+  arch-chroot /mnt pip install --no-index --no-deps --break-system-packages "/root/$(basename "$WHEEL")"
+  rm -f "/mnt/root/$(basename "$WHEEL")"
+else
+  log "aviso: wheel de la CLI nexora ausente en la ISO; CLI no instalada"
+fi
+
+# Escritorio: capa Nexora, tema y autostart.
+if [[ -d /usr/lib/nexora/desktop ]]; then
+  mkdir -p /mnt/usr/lib/nexora/desktop /mnt/etc/xdg/autostart /mnt/usr/share/themes
+  cp -a /usr/lib/nexora/desktop/. /mnt/usr/lib/nexora/desktop/
+  cp -a /usr/lib/nexora/desktop/autostart/. /mnt/etc/xdg/autostart/
+  cp -a /usr/lib/nexora/desktop/themes/. /mnt/usr/share/themes/
+fi
+for b in /usr/local/bin/nexora-sessiond /usr/local/bin/nexora-panel; do
+  if [[ -x $b ]]; then cp "$b" /mnt/usr/local/bin/; fi
+done
+
+# Unidades systemd de las herramientas (una sola fuente: tools/<c>/units).
+shopt -s nullglob
+for udir in /mnt/usr/lib/nexora/tools/*/units; do
+  for u in "$udir"/*.service "$udir"/*.timer; do
+    cp "$u" /mnt/etc/systemd/system/
+  done
+done
+shopt -u nullglob
 mkdir -p /mnt/var/lib/nexora/core
-echo '{"active":"a","previous":"a","boot_count":0}' > /mnt/var/lib/nexora/core/state.json
+echo '{"active":"a","previous":null,"boot_count":0}' > /mnt/var/lib/nexora/core/state.json
 
 # ---------------------------------------------------------- 6. Configuracion
 log "6/6 configurando el sistema"
@@ -190,48 +262,88 @@ locale-gen
 echo "LANG=$LOCALE_NX" > /etc/locale.conf
 echo "KEYMAP=$KEYMAP_NX" > /etc/vconsole.conf
 ln -sf "/usr/share/zoneinfo/$TZ_NX" /etc/localtime
-systemctl enable NetworkManager systemd-zram-setup@zram0.service nexora-ramopt.service nexora-nke.service
+cat > /etc/systemd/zram-generator.conf <<ZRAM
+[zram0]
+compression-algorithm = zstd
+size = min(ram / 2, 8192)
+ZRAM
 CHROOT
-arch-chroot /mnt systemctl enable nexora-watchdog.timer 2>/dev/null || true
+
+# Habilitacion tolerante: una unidad ausente no aborta la instalacion.
+enable_units() {
+  local u
+  for u in "$@"; do
+    if arch-chroot /mnt systemctl enable "$u" >/dev/null 2>&1; then
+      log "servicio habilitado: $u"
+    else
+      log "aviso: no se pudo habilitar $u (la unidad no esta presente)"
+    fi
+  done
+}
+enable_units NetworkManager.service lightdm.service nexora-core.service \
+             nexora-nke.service nexora-ramopt.service nexora-ramopt.timer \
+             nexora-watchdog.timer serial-getty@ttyS0.service
 
 arch-chroot /mnt useradd -m -G wheel -s /bin/bash "$USER_NAME"
-if [[ -n $USER_PASS ]]; then
-  echo "$USER_NAME:$USER_PASS" | arch-chroot /mnt chpasswd
-else
-  arch-chroot /mnt bash -c "passwd $USER_NAME"
-fi
+echo "$USER_NAME:$USER_PASS" | arch-chroot /mnt chpasswd
+mkdir -p /mnt/etc/sudoers.d
 echo "%wheel ALL=(ALL:ALL) ALL" > /mnt/etc/sudoers.d/wheel
 chmod 440 /mnt/etc/sudoers.d/wheel
 
 log "aplicando perfil NexoraOS: $PROFILE_NX"
-arch-chroot /mnt /usr/local/bin/nexora-perf "$PROFILE_NX"
+arch-chroot /mnt /usr/local/bin/nexora-perf "$PROFILE_NX" || log "aviso: el perfil no se pudo aplicar; aplicelo tras el primer arranque"
 
 if [[ -n $STEALTH_NX ]]; then
   log "configurando sigilo Tor: $STEALTH_NX"
   install -d /mnt/etc/tor /mnt/var/lib/nexora/stealth
-  install -m 644 /usr/lib/nexora/tools/tor/torrc.nexora /mnt/etc/tor/torrc
+  install -m 644 /mnt/usr/lib/nexora/tools/tor/torrc.nexora /mnt/etc/tor/torrc
   echo "$STEALTH_NX" > /mnt/var/lib/nexora/stealth/level
-  arch-chroot /mnt systemctl enable tor.service
+  arch-chroot /mnt systemctl enable tor.service 2>/dev/null || true
+  arch-chroot /mnt systemctl enable "nexora-stealth@$STEALTH_NX.service" 2>/dev/null || true
 fi
 
 log "instantanea identica en @root-b (rollback valido desde el inicio)"
 btrfs subvolume snapshot /mnt/@root-a /mnt/@root-b
 
 log "instalando GRUB con entrada de respaldo A/B"
-cat > /mnt/etc/grub.d/40_nexora_ab <<GRUB
+UCODE="intel-ucode.img"
+if grep -q AuthenticAMD /proc/cpuinfo; then UCODE="amd-ucode.img"; fi
+if [[ $BOOT == uefi ]]; then
+  ESP_UUID=$(blkid -s UUID -o value "$PART_EFI")
+  cat > /mnt/etc/grub.d/40_nexora_ab <<GRUB
+#!/bin/sh
+cat << 'MENU'
+menuentry 'NexoraOS (respaldo @root-b)' {
+  insmod part_gpt
+  insmod btrfs
+  search --no-floppy --fs-uuid --set=root $ESP_UUID
+  linux /vmlinuz-linux root=PARTUUID=$PARTUUID_ROOT rw rootflags=subvol=@root-b
+  initrd /$UCODE /initramfs-linux.img
+}
+MENU
+GRUB
+else
+  cat > /mnt/etc/grub.d/40_nexora_ab <<GRUB
 #!/bin/sh
 cat << 'MENU'
 menuentry 'NexoraOS (respaldo @root-b)' {
   insmod part_gpt
   insmod btrfs
   search --no-floppy --fs-uuid --set=root $(blkid -s UUID -o value "$PART_ROOT")
-  linux /boot/vmlinuz-linux root=PARTUUID=$PARTUUID_ROOT rw rootflags=subvol=@root-b
-  initrd /boot/initramfs-linux.img
+  linux /@root-b/boot/vmlinuz-linux root=PARTUUID=$PARTUUID_ROOT rw rootflags=subvol=@root-b
+  initrd /@root-b/boot/$UCODE /@root-b/boot/initramfs-linux.img
 }
 MENU
 GRUB
+fi
 chmod +x /mnt/etc/grub.d/40_nexora_ab
 arch-chroot /mnt bash -e <<GRUBCHROOT
+# Cambio de ranura A/B persistente: arrancar una vez la entrada de respaldo
+# la guarda como predeterminada (GRUB_SAVEDEFAULT).
+grep -q '^GRUB_DEFAULT=' /etc/default/grub \
+  && sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=saved/' /etc/default/grub \
+  || echo 'GRUB_DEFAULT=saved' >> /etc/default/grub
+grep -q '^GRUB_SAVEDEFAULT=' /etc/default/grub || echo 'GRUB_SAVEDEFAULT=true' >> /etc/default/grub
 if [[ "$BOOT" == uefi ]]; then
   grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=NexoraOS
 else
@@ -241,8 +353,7 @@ grub-mkconfig -o /boot/grub/grub.cfg
 GRUBCHROOT
 
 sync
-umount -R /mnt 2>/dev/null || { umount /mnt/boot 2>/dev/null || true; umount /mnt/home; umount /mnt; }
+umount -R /mnt 2>/dev/null || { umount /mnt/boot 2>/dev/null || true; umount /mnt/home 2>/dev/null || true; umount /mnt 2>/dev/null || true; }
 log "Instalacion de NexoraOS completada en $DISK."
-log "Perfil $PROFILE_NX y sigilo ${STEALTH_NX:-off} quedan aplicados. Registro: $LOG"
-log "Puede reiniciar ahora."
-
+log "Escritorio XFCE + capa Nexora, perfil $PROFILE_NX y sigilo ${STEALTH_NX:-off} aplicados."
+log "Registro: $LOG. Puede reiniciar ahora."

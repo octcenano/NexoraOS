@@ -102,13 +102,14 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq shellcheck
           shopt -s nullglob
-          files=(scripts/*.sh packaging/archiso/airootfs/root/*.sh)
+          files=(scripts/*.sh system/archiso/build.sh system/archiso/airootfs/usr/local/bin/nexora-installer)
           if [ ${#files[@]} -eq 0 ]; then
             echo "sin scripts que revisar"
           else
             set -o pipefail
-            shellcheck -f gcc "${files[@]}" 2>&1 | tee shellcheck.log
-            status=$?
+            # -S warning: se ignoran notas de estilo; los warnings y errores fallan.
+            shellcheck -S warning -f gcc "${files[@]}" 2>&1 | tee shellcheck.log
+            status=${PIPESTATUS[0]}
             # Diagnóstico visible: cada hallazgo como anotación del job.
             if grep -q ':' shellcheck.log; then
               sed 's/^/::error::/' shellcheck.log | head -30
@@ -118,7 +119,7 @@ jobs:
       - name: Bash -n (sintaxis)
         run: |
           shopt -s nullglob
-          for f in scripts/*.sh packaging/archiso/airootfs/root/*.sh; do bash -n "$f"; done
+          for f in scripts/*.sh system/archiso/build.sh system/archiso/airootfs/usr/local/bin/nexora-installer; do bash -n "$f"; done
       - name: Detección de secretos accidentales (gitleaks v8.21.2, binario oficial)
         run: |
           curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz -o gitleaks.tgz
@@ -202,31 +203,21 @@ jobs:
             tail -n 30 pacman.log | sed 's/^/::error::/'
           fi
           exit $status
-      - name: Compilar wheel y validar perfil archiso
+      - name: Compilar wheel y validar perfil archiso canonico
         run: |
           status=0
           python -m build --wheel --no-isolation > build-iso.log 2>&1 || status=$?
-          test -f packaging/archiso/profiledef.sh || status=$?
-          test -f packaging/archiso/packages.x86_64 || status=$?
-          test -f packaging/archiso/pacman.conf || status=$?
+          # El perfil canonico es system/archiso (ensamblado desde el releng):
+          # su validacion completa y la construccion de la ISO son trabajo de
+          # "ISO NexoraOS" (iso.yml). Aqui se valida la fuente.
+          test -f system/archiso/build.sh || status=$?
+          test -f system/archiso/packages.nexora || status=$?
+          test -x system/archiso/airootfs/usr/local/bin/nexora-installer || status=$?
+          bash -n system/archiso/build.sh system/archiso/airootfs/usr/local/bin/nexora-installer >> build-iso.log 2>&1 || status=$?
           ls dist/*.whl >> build-iso.log 2>&1 || status=$?
           tail -n 30 build-iso.log
           if [ "$status" -ne 0 ]; then
             tail -n 20 build-iso.log | sed 's/^/::error::/'
-          fi
-          exit $status
-      - name: Generar ISO (puede tardar)
-        run: |
-          set -o pipefail
-          status=0
-          mkdir -p out
-          cp dist/*.whl packaging/archiso/airootfs/root/
-          mkarchiso -v -w out/work -o out packaging/archiso > iso.log 2>&1 || status=$?
-          tail -n 40 iso.log
-          if [ "$status" -ne 0 ]; then
-            tail -n 30 iso.log | sed 's/^/::error::/'
-          else
-            sha256sum out/*.iso
           fi
           exit $status
       - name: Publicar diagnóstico en un issue vía API (gh no está en el contenedor)

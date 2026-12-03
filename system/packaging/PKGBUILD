@@ -1,6 +1,6 @@
 # Maintainer: NexoraOS
 pkgname=nexoraos-tools
-pkgver=0.3.0
+pkgver=0.9.0
 pkgrel=1
 pkgdesc='Herramientas del sistema NexoraOS (15 funciones + antivirus + eBPF + RAM + sigilo Tor)'
 arch=('any')
@@ -19,13 +19,25 @@ package() {
         "$srcdir"/../perf "$srcdir"/../doctor "$srcdir"/../guardian \
         "$srcdir"/../lens "$srcdir"/../bridge "$srcdir"/../ramopt \
         "$srcdir"/../tor "$srcdir"/../tuning "$srcdir"/../ebpf \
+        "$srcdir"/../nke "$srcdir"/../watchdogs "$srcdir"/../session \
         "$pkgdir/usr/lib/nexora/"
   cp -a "$srcdir"/../units "$srcdir"/../docs "$pkgdir/usr/lib/nexora/"
   cp -a "$srcdir"/../README.md "$srcdir"/../Makefile "$pkgdir/usr/share/doc/nexoraos/"
   find "$pkgdir/usr/lib/nexora" -maxdepth 2 -type f -name 'nexora-*' -exec chmod +x {} +
+  # CLI al PATH: /usr/bin/nexora-<herramienta> -> /usr/lib/nexora/<dir>/...
+  local d name bin
+  for d in "$pkgdir"/usr/lib/nexora/*/; do
+    name=$(basename "$d")
+    for bin in "$d"nexora-*; do
+      [[ -f $bin && -x $bin ]] || continue
+      ln -s "/usr/lib/nexora/$name/$(basename "$bin")" "$pkgdir/usr/bin/$(basename "$bin")"
+    done
+  done
   install -m 644 "$srcdir"/../units/*.service "$srcdir"/../units/*.timer \
                  "$srcdir"/../sentinel/units/*.service "$srcdir"/../core/units/*.service \
                  "$srcdir"/../ramopt/units/*.service "$srcdir"/../ramopt/units/*.timer \
                  "$srcdir"/../tor/units/*.service \
+                 "$srcdir"/../nke/units/*.service \
+                 "$srcdir"/../watchdogs/units/*.service "$srcdir"/../watchdogs/units/*.timer \
                  "$pkgdir/usr/lib/systemd/system/"
 }

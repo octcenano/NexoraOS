@@ -1,0 +1,9 @@
+{
+  "type": "failguard",
+  "name": "sshd-auth-failures",
+  "path": "journal:sshd",
+  "pattern": "Failed password for (?:invalid user )?(?P<user>\\S+) from (?P<ip>[0-9a-fA-F.:]+)|Invalid user (?P<user2>\\S+) from (?P<ip2>[0-9a-fA-F.:]+)",
+  "threshold": 5,
+  "window": 600,
+  "ban_seconds": 600
+}

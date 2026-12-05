@@ -132,6 +132,38 @@ y se gestiona por fases (seccion 16).
   seguridad y rendimiento; prohibidos tests simulados como sustituto de
   validaciones reales y continue-on-error / || true para ocultar fallos.
 
+## 18. Guardian suite (seguridad nativa, P2)
+- [x] Bus de eventos comun con esquema propio y consumo por cursor (un solo
+      evaluador: nexora-guardian-core; sin reprocesado entre motores)
+- [x] Puntuacion de riesgo con tope de intel externa (una alerta externa
+      aislada jamas provoca restriccion)
+- [x] Correlacion entre motores por sujeto (reglas .nrule tipo correlation)
+- [x] Niveles de respuesta 1-6 con registro de decisiones, confirmacion
+      humana (nivel 4), restriccion temporal con TTL nftables y reversion
+      automatica (nivel 6); sin nft/root se registra enforced: false
+- [x] nexora-crowd: escenarios, reputacion con decaimiento, fuentes externas
+      opcionales (solo https autorizado, tope de tamano, sha256 opcional),
+      consentimiento explicito, funcionamiento sin conexion, indicadores
+      privados/loopback rechazados
+- [x] nexora-failguard: lectura incremental con offsets, filtros .nrule,
+      ventanas deslizantes, listas de confianza, caducidad y reversion
+- [x] nexora-netshield: lector pcap propio, decodificador
+      Ethernet/VLAN/IPv4/IPv6/TCP/UDP, reglas propias, anomalias (escaneo
+      SYN, barrido), inspeccion estrictamente pasiva
+- [x] Perfiles por hardware real (light/balanced/extended) y modos
+      game/office/forge/hacking/stealth sin desactivar protecciones
+      esenciales; metricas solo con valores medidos
+- [x] Importadores PARCIALES de fail2ban, Suricata y CrowdSec con
+      limitaciones documentadas (security/rules/README.md, docs/GUARDIAN.md)
+- [x] Unidades systemd (guardian-core, failguard, crowd, netshield),
+      integracion con nexora-nke (status/mode), nexora-watchdog, nexora-doctor
+      e instalador/ISO; 65 pruebas en tests/test_guardian.py
+- [ ] Panel grafico de Guardian en Nexora Desktop (hoy: status JSON + API socket)
+- [ ] Validacion en hardware real (captura AF_PACKET en vivo, nftables con
+      privilegios, consumo medido en equipo modesto)
+- [ ] Compatibilidad ampliada de importadores (pcre, grupos de puertos,
+      leaky buckets completos de CrowdSec)
+
 ## 15-17. Reglas, orden e informe
 Reglas obligatorias por implementacion, fases de desarrollo y plantilla de
 informe por ZIP: ver README.md y los criterios fijados en la hoja de ruta.

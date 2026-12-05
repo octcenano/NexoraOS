@@ -1,0 +1,26 @@
+[Unit]
+Description=Nexora Guardian Core: coordinador de la suite de seguridad
+After=multi-user.target
+Documentation=file:///usr/share/doc/nexoraos/GUARDIAN.md
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/nexora/security/core/nexora-guardian-core run
+Restart=on-failure
+RestartSec=15
+MemoryHigh=48M
+MemoryMax=96M
+CPUQuota=5%
+Nice=10
+Environment=NEXORA_GUARDIAN_STATE_DIR=/var/lib/nexora/guardian
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/nexora/guardian
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

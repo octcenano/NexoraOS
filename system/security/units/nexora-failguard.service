@@ -1,0 +1,23 @@
+[Unit]
+Description=Nexora Failguard: proteccion frente a intentos repetidos de autenticacion
+After=multi-user.target
+Documentation=file:///usr/share/doc/nexoraos/GUARDIAN.md
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/nexora/security/failguard/nexora-failguard run
+Restart=on-failure
+RestartSec=15
+MemoryHigh=32M
+MemoryMax=64M
+CPUQuota=3%
+Nice=10
+Environment=NEXORA_GUARDIAN_STATE_DIR=/var/lib/nexora/guardian
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/nexora/guardian
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

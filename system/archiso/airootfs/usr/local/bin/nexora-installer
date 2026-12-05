@@ -170,6 +170,7 @@ for b in /mnt/usr/lib/nexora/tools/*/nexora-*; do
 done
 install -d /mnt/etc/systemd/system
 cp /mnt/usr/lib/nexora/tools/sentinel/units/*.service /mnt/etc/systemd/system/
+cp /mnt/usr/lib/nexora/tools/security/units/*.service /mnt/etc/systemd/system/
 cp /mnt/usr/lib/nexora/tools/ramopt/units/*.service \
    /mnt/usr/lib/nexora/tools/ramopt/units/*.timer /mnt/etc/systemd/system/
 cp /mnt/usr/lib/nexora/tools/tor/units/*.service /mnt/etc/systemd/system/
@@ -190,7 +191,7 @@ locale-gen
 echo "LANG=$LOCALE_NX" > /etc/locale.conf
 echo "KEYMAP=$KEYMAP_NX" > /etc/vconsole.conf
 ln -sf "/usr/share/zoneinfo/$TZ_NX" /etc/localtime
-systemctl enable NetworkManager systemd-zram-setup@zram0.service nexora-ramopt.service nexora-nke.service
+systemctl enable NetworkManager systemd-zram-setup@zram0.service nexora-ramopt.service nexora-nke.service nexora-guardian-core.service nexora-failguard.service
 CHROOT
 arch-chroot /mnt systemctl enable nexora-watchdog.timer 2>/dev/null || true
 

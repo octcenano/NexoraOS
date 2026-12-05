@@ -1,0 +1,24 @@
+[Unit]
+Description=Nexora Crowd: inteligencia de amenazas (funciona sin conexion)
+After=multi-user.target
+Documentation=file:///usr/share/doc/nexoraos/GUARDIAN.md
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/nexora/security/crowd/nexora-crowd run
+Restart=on-failure
+RestartSec=30
+MemoryHigh=32M
+MemoryMax=64M
+CPUQuota=3%
+Nice=10
+Environment=NEXORA_GUARDIAN_STATE_DIR=/var/lib/nexora/guardian
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/nexora/guardian
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

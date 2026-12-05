@@ -53,7 +53,7 @@ def _hex_to_ip(hex_value: str) -> Optional[str]:
         return None
     if len(raw) != 4:
         return None
-    return ".".join(str(b) for b in reversed(raw))
+    return ".".join(str(b) for b in raw)
 
 
 class NetworkDiagnostics:
@@ -257,11 +257,13 @@ class NetworkDiagnostics:
                             pass
             if "min/avg/max" in line and "=" in line:
                 values = line.split("=", 1)[1].split()
-                if len(values) >= 4:
-                    try:
-                        rtt = [float(v) for v in values[:4]]
-                    except ValueError:
-                        rtt = None
+                if values:
+                    parts = values[0].split("/")
+                    if len(parts) == 4:
+                        try:
+                            rtt = [float(v) for v in parts]
+                        except ValueError:
+                            rtt = None
         entry: Dict[str, Any] = {
             "target": target, "packets_sent": n, "loss_pct": loss,
             "returncode": proc.returncode,

@@ -165,11 +165,11 @@ def make_env(tmp):
 
 
 def make_diag(env, runner=None, iw_path=None, **kw):
-    return NetworkDiagnostics(
-        sys_net=env["sys_net"], route_path=env["route"],
-        wireless_path=env["wireless"], resolv_path=env["resolv"],
-        runner=runner, ping_path=env["ping"], iw_path=iw_path, **kw
-    )
+    params = dict(sys_net=env["sys_net"], route_path=env["route"],
+                  wireless_path=env["wireless"], resolv_path=env["resolv"],
+                  runner=runner, ping_path=env["ping"], iw_path=iw_path)
+    params.update(kw)
+    return NetworkDiagnostics(**params)
 
 
 def make_tools(tmp):
@@ -480,7 +480,7 @@ class OptimizerTests(unittest.TestCase):
         mod = r["modification"]
         self.assertEqual(mod["previous_kind"], "noqueue")
         self.assertEqual(mod["state"], "applied")
-        self.assertEqual(runner.calls[0], [self.pk, self.tc, "qdisc", "replace",
+        self.assertEqual(runner.calls[1], [self.pk, self.tc, "qdisc", "replace",
                                            "dev", "eth0", "root", "fq_codel"])
 
     def test_apply_sin_lectura_previa_no_toca_nada(self):
@@ -539,7 +539,7 @@ class OptimizerTests(unittest.TestCase):
                             params={"bandwidth": "50mbit", "diffserv": "diffserv4"},
                             user_approved=True)
         self.assertEqual(r["state"], "ok")
-        self.assertEqual(runner.calls[0][-4:], ["cake", "bandwidth", "50mbit", "diffserv4"])
+        self.assertEqual(runner.calls[1][-4:], ["cake", "bandwidth", "50mbit", "diffserv4"])
 
     def test_undo_sin_modificaciones_es_no_disponible(self):
         opt = self._opt(QueueFakeRunner())

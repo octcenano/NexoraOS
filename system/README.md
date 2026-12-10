@@ -33,6 +33,7 @@ Herramientas del sistema NexoraOS, distribucion Linux propia basada en Arch.
 | RAM < 500 MB | nexora-ramopt | ramopt/ |
 | Sigilo Tor | nexora-tor + nexora-stealth | tor/ |
 | Nexora Desktop (Fase 1) | nexora-sessiond + nexora-panel (Rust) | desktop-rs/ |
+| Guardian suite (seguridad, P2) | nexora-guardian-core + crowd/failguard/netshield | security/ |
 
 ## Optimizacion de RAM (< 500 MB)
 
@@ -121,6 +122,20 @@ de sustitucion progresiva); no se declara sustituido nada que siga activo.
 - Integracion: el flujo CI de escritorio compila ambos binarios y los publica
   como artefacto; build.sh copia a la ISO cualquier binario precompilado en
   desktop-rs/bin/.
+
+## Guardian suite (seguridad nativa, P2)
+
+Cuatro motores propios coordinados por Guardian Core (detalle en
+`docs/GUARDIAN.md` y `security/README.md`): Sentinel integrado al bus comun,
+nexora-crowd (inteligencia colaborativa con consentimiento, funciona sin
+conexion), nexora-failguard (logs incrementales, filtros .nrule,
+restricciones temporales reversibles) y nexora-netshield (inspeccion pasiva
+de trafico con reglas propias). Guardian Core es el unico evaluador del bus
+de eventos: dedup, riesgo, correlacion entre motores y niveles de respuesta
+(observacion, alerta, correlacion, confirmacion, restriccion temporal con
+caducidad y reversion). Importadores PARCIALES de fail2ban, Suricata y
+CrowdSec con limitaciones documentadas. Sin privilegios nft las
+restricciones se registran como propuestas (`enforced: false`).
 
 ## Estado y pendientes
 

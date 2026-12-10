@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""nexora-guardian-core: coordinador central de la suite Nexora Guardian.
+
+Comandos:
+  run | --once      bucle de coordinacion (consume el bus una sola vez)
+  status            panel de estado
+  events            ultimos eventos del bus
+  decisions         registro de decisiones
+  restrictions      restricciones activas
+  expire            aplicar caducidad y reversion (nivel 6)
+  cycle             un ciclo de evaluacion
+  confirm <key> approve|deny   responder a una solicitud de confirmacion
+  rules list|import <formato> <fichero> <nombre>
+  mode <m>          game|office|forge|hacking|stealth
+  api               servir la API local (socket Unix)
+  metrics           metricas medidas del proceso (sin datos inventados)
+"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from guardianlib import rules as rules_mod  # noqa: E402
+from guardianlib.core import GuardianCore  # noqa: E402
+from guardianlib.events import state_root  # noqa: E402
+
+RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
+
+
+def _core(args):
+    paths = list(RULES_DIR.glob("*.nrule")) if RULES_DIR.is_dir() else []
+    return GuardianCore(rules_paths=[str(p) for p in paths], mode=args.mode)
+
+
+def cmd_once(core, _args):
+    results = core.cycle()
+    reverted = core.expire()
+    print(json.dumps({"results": results, "reverted": len(reverted)},
+                     ensure_ascii=False, indent=1))
+    return 0
+
+
+def cmd_run(core, args):
+    print("nexora-guardian-core: activo (modo %s, intervalo %ds)"
+          % (core.mode, core.interval), flush=True)
+    while True:
+        core.cycle()
+        core.expire()
+        time.sleep(core.interval)
+    return 0
+
+
+def cmd_status(core, _args):
+    print(json.dumps(core.status(), ensure_ascii=False, indent=1, sort_keys=True))
+    return 0
+
+
+def cmd_events(core, _args):
+    events, _ = core.bus.read()
+    for ev in events[-50:]:
+        print(json.dumps(ev, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+def cmd_decisions(core, _args):
+    for entry in core.decisions.read()[-100:]:
+        print(json.dumps(entry, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+def cmd_restrictions(core, _args):
+    for entry in core.decisions.active_restrictions():
+        print(json.dumps(entry, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+def cmd_expire(core, _args):
+    reverted = core.expire()
+    print("revertidas: %d" % len(reverted))
+    return 0
+
+
+def cmd_cycle(core, _args):
+    return cmd_once(core, _args)
+
+
+def cmd_confirm(core, args):
+    if len(args.extra) != 2:
+        print("uso: confirm <subject_key> approve|deny", file=sys.stderr)
+        return 2
+    key, action = args.extra
+    entry = core.confirm(key, action == "approve")
+    print(json.dumps(entry, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+def cmd_rules(_core, args):
+    if not args.extra:
+        print("uso: rules list|import <formato> <fichero> <nombre>", file=sys.stderr)
+        return 2
+    sub = args.extra[0]
+    if sub == "list":
+        for rule in rules_mod.load_rules([str(RULES_DIR)]) if RULES_DIR.is_dir() else []:
+            print(json.dumps(rule, ensure_ascii=False, sort_keys=True))
+        return 0
+    if sub == "import" and len(args.extra) >= 4:
+        fmt, path, name = args.extra[1:4]
+        text = Path(path).read_text(encoding="utf-8")
+        if fmt == "fail2ban":
+            rules, warnings = rules_mod.import_fail2ban_filter(text, name)
+        elif fmt == "suricata":
+            rules, warnings = rules_mod.import_suricata_rules(text)
+        elif fmt == "crowdsec":
+            rule, warnings = rules_mod.import_crowdsec_scenario(text, name)
+            rules = [rule]
+        else:
+            print("formato invalido: %s (fail2ban|suricata|crowdsec)" % fmt,
+                  file=sys.stderr)
+            return 2
+        for rule in rules:
+            print(json.dumps(rule, ensure_ascii=False, sort_keys=True))
+        for warning in warnings:
+            print("AVISO: %s" % warning, file=sys.stderr)
+        print("NOTA: importador PARCIAL; revise docs/GUARDIAN.md para las "
+              "limitaciones exactas.", file=sys.stderr)
+        return 0
+    print("uso: rules list | import <formato> <fichero> <nombre>", file=sys.stderr)
+    return 2
+
+
+def cmd_mode(core, args):
+    if not args.extra:
+        print(json.dumps(core.effective_profile(), ensure_ascii=False, indent=1))
+        return 0
+    try:
+        core.set_mode(args.extra[0])
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    print("modo %s activo" % core.mode)
+    return 0
+
+
+def cmd_metrics(core, _args):
+    from guardianlib.core import process_usage, system_class
+    print(json.dumps({"system": system_class(), "process": process_usage(),
+                      "counters": core.metrics}, ensure_ascii=False, indent=1))
+    return 0
+
+
+def cmd_api(core, _args):
+    core.api_serve()
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="nexora-guardian-core")
+    parser.add_argument("command", nargs="?", default="status",
+                        choices=["run", "--once", "once", "status", "events",
+                                 "decisions", "restrictions", "expire", "cycle",
+                                 "confirm", "rules", "mode", "api", "metrics"])
+    parser.add_argument("extra", nargs="*", help=argparse.SUPPRESS)
+    parser.add_argument("--mode", default="office", help="modo inicial")
+    args = parser.parse_args(argv)
+    args.once = args.command in ("--once", "once")
+    core = _core(args)
+    table = {
+        "run": cmd_run, "--once": cmd_once, "once": cmd_once,
+        "status": cmd_status, "events": cmd_events, "decisions": cmd_decisions,
+        "restrictions": cmd_restrictions, "expire": cmd_expire,
+        "cycle": cmd_cycle, "confirm": cmd_confirm, "rules": cmd_rules,
+        "mode": cmd_mode, "api": cmd_api, "metrics": cmd_metrics,
+    }
+    return table[args.command](core, args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

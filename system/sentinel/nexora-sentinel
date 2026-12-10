@@ -27,6 +27,55 @@ def load_antivirus():
     return module
 
 
+def bus_state_dir():
+    """Directorio del bus de Guardian (NEXORA_GUARDIAN_STATE_DIR o fallback)."""
+    env = os.environ.get("NEXORA_GUARDIAN_STATE_DIR")
+    if env:
+        path = Path(env)
+    else:
+        path = Path("/var/lib/nexora/guardian")
+        if not os.access(path.parent, os.W_OK | os.X_OK):
+            path = Path.home() / ".local/state/nexora/guardian"
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    except OSError:
+        return None
+
+
+def publish_bus_event(kind, severity, subject, summary, meta=None):
+    """GUARDIAN_HOOK: publica en el bus comun de la suite Guardian.
+
+    Solo escribe si el directorio de estado es accesible; sin Guardian
+    instalado Sentinel sigue funcionando con normalidad.
+    """
+    root = bus_state_dir()
+    if root is None:
+        return False
+    import hashlib
+    import json
+    import time as _time
+    event = {
+        "id": hashlib.sha256(
+            ("sentinel|%s|%s" % (kind, json.dumps(subject, sort_keys=True)))
+            .encode("utf-8")).hexdigest()[:24],
+        "ts": _time.time(),
+        "source": "sentinel",
+        "kind": kind,
+        "severity": severity,
+        "subject": subject,
+        "summary": str(summary)[:500],
+        "raw": "",
+        "meta": dict(meta or {}),
+    }
+    try:
+        with open(root / "events.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
+        return True
+    except OSError:
+        return False
+
+
 def bpf_available():
     return BPF_PIN.exists()
 
@@ -76,6 +125,8 @@ def main():
         if bpf_available():
             for ev in bpf_events():
                 av.log_event("sentinel-ebpf", ev.get("raw", ""), "high", "Evento eBPF")
+                publish_bus_event("ebpf_event", "high", {},
+                                  "Evento eBPF", {"raw": ev.get("raw", "")[:200]})
         else:
             for ev in proc_events():
                 key = (ev["pid"], ev["comm"])
@@ -87,6 +138,11 @@ def main():
                     av.log_event("sentinel", ev["exe"], "high",
                                  "Proceso sospechoso pid=%d comm=%s score=%d"
                                  % (ev["pid"], ev["comm"], score))
+                    publish_bus_event("process_suspect", "high",
+                                      {"pid": ev["pid"], "exe": ev["exe"],
+                                       "comm": ev["comm"]},
+                                      "Proceso sospechoso score=%d" % score,
+                                      {"score": score})
             if len(seen) > 100000:
                 seen.clear()
         if args.once:

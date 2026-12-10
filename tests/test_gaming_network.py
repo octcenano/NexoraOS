@@ -620,8 +620,7 @@ class DnsTests(unittest.TestCase):
         runner = QueueFakeRunner()
         runner.queue("dns eth0", rc=0)                      # aplicar
         runner.queue("dns eth0", out="Link 2 (eth0):\n")    # verificación: vacío
-        runner.queue("dns eth0", rc=0)                      # restauración con los servidores previos
-        runner.queue("dns eth0", out="Link 2 (eth0): 1.1.1.1 8.8.8.8\n")  # verificación de la restauración
+        runner.queue("revert", rc=0)                        # restauración
         dns = self._dns(runner)
         r = dns.set_servers("eth0", ["9.9.9.9"], user_approved=True)
         self.assertEqual(r["state"], "error")

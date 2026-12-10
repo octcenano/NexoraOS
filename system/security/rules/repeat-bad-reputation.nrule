@@ -1,0 +1,9 @@
+{
+  "type": "scenario",
+  "name": "repeat-bad-reputation",
+  "window": 120,
+  "threshold": 3,
+  "conditions": [
+    {"field": "ip", "value": "*"}
+  ]
+}

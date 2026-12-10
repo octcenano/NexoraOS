@@ -130,6 +130,12 @@ mode() { # mode <modo>: integracion de los cinco modos con NKE
   esac
   jset_s mode "$m"
   jset_s user_profile "$(jget profile)"
+  # Guardian (suite de seguridad): ajusta su perfil al modo activo
+  local gc
+  if [[ -x "$LIBDIR/security/core/nexora-guardian-core" ]]; then gc="$LIBDIR/security/core/nexora-guardian-core";
+  elif [[ -x /usr/lib/nexora/security/core/nexora-guardian-core ]]; then gc=/usr/lib/nexora/security/core/nexora-guardian-core; else gc=""; fi
+  [[ -n $gc ]] && "$gc" mode "$m" >/dev/null 2>&1 \
+    && decide_log "guardian" "perfil de suite ajustado al modo $m" || true
   echo "[nke] modo $m activo (perfil $(jget profile))"
 }
 
@@ -149,6 +155,11 @@ integration_status() {
   # Guardian
   if [[ -f "$HOME/.local/share/nexora/guardian/audit.jsonl" ]]; then s="auditoria activa"; else s="sin auditoria"; fi
   printf 'guardian:   %s\n' "$s"
+  # Guardian (suite de seguridad)
+  if systemctl is-active nexora-guardian-core.service >/dev/null 2>&1; then s="activo";
+  elif [[ -e /etc/systemd/system/nexora-guardian-core.service || -e /usr/lib/systemd/system/nexora-guardian-core.service ]]; then s="instalado (unidad presente)";
+  else s="no instalado"; fi
+  printf 'guardian-suite: %s\n' "$s"
 }
 
 cmd_status() {

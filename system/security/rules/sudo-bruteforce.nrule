@@ -1,0 +1,9 @@
+{
+  "type": "failguard",
+  "name": "sudo-bruteforce",
+  "path": "journal:sshd",
+  "pattern": "authentication failure.*user=(?P<user>\\S+)",
+  "threshold": 8,
+  "window": 300,
+  "ban_seconds": 300
+}

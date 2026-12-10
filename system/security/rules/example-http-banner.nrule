@@ -1,0 +1,9 @@
+{
+  "type": "netshield",
+  "name": "example-http-banner",
+  "proto": "tcp",
+  "dst_port": "80",
+  "content": "Server: NexoraOS",
+  "severity": "info",
+  "msg": "banner HTTP propio observado (regla de ejemplo)"
+}

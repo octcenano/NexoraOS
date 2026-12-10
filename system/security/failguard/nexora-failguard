@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""nexora-failguard: proteccion frente a intentos repetidos de autenticacion.
+
+Comandos:
+  run | once     bucle de lectura incremental y evaluacion
+  status         estado, filtros cargados y restricciones activas
+  test <filtro> <fichero>   evalua un fichero de log contra un filtro .nrule
+  trust list|add <entrada>|remove <entrada>
+  expire         aplicar caducidad y reversion de restricciones
+"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from guardianlib import rules as rules_mod  # noqa: E402
+from guardianlib.decisions import Enforcement  # noqa: E402
+from guardianlib.events import state_root  # noqa: E402
+from guardianlib.failguard import FailguardEngine, TrustList  # noqa: E402
+
+RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
+TRUST_FILE = "trustlist.json"
+
+
+def _load_trust(state_dir):
+    path = state_dir / TRUST_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data.get("entries", [])
+    except (OSError, ValueError):
+        return []
+
+
+def _save_trust(state_dir, entries):
+    path = state_dir / TRUST_FILE
+    path.write_text(json.dumps({"entries": sorted(set(entries))}, indent=1),
+                    encoding="utf-8")
+
+
+def _failguard_rules():
+    if not RULES_DIR.is_dir():
+        return []
+    return [r for r in rules_mod.load_rules([str(RULES_DIR)])
+            if r.get("type") == "failguard"]
+
+
+def _engine(args):
+    state_dir = state_root()
+    rules = _failguard_rules()
+    if args.filter_path:
+        loaded = rules_mod.load_rules([args.filter_path])
+        rules = [r for r in loaded if r.get("type") == "failguard"]
+    trust = _load_trust(state_dir)
+    return FailguardEngine(rules, state_dir, trust_entries=trust,
+                           enforce=Enforcement())
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="nexora-failguard")
+    parser.add_argument("command", nargs="?", default="status",
+                        choices=["run", "once", "status", "test", "trust", "expire"])
+    parser.add_argument("args", nargs="*", help=argparse.SUPPRESS)
+    parser.add_argument("--filter", dest="filter_path", default=None,
+                        help="fichero .nrule de filtro concreto")
+    args = parser.parse_args(argv)
+
+    if args.command == "test":
+        if len(args.args) != 2:
+            print("uso: test <filtro.nrule> <fichero.log>", file=sys.stderr)
+            return 2
+        state_dir = state_root()
+        rules = [r for r in rules_mod.load_rules([args.args[0]])
+                 if r.get("type") == "failguard"]
+        if not rules:
+            print("sin reglas failguard en %s" % args.args[0], file=sys.stderr)
+            return 2
+        engine = FailguardEngine(rules, state_dir, enforce=Enforcement())
+        events = []
+        for line in Path(args.args[1]).read_text(encoding="utf-8").splitlines():
+            ev = engine.process_line(rules[0], line)
+            if ev:
+                events.append(ev)
+        for ev in events:
+            print(json.dumps(ev, ensure_ascii=False, sort_keys=True))
+        print("eventos: %d" % len(events), file=sys.stderr)
+        return 0
+
+    if args.command == "trust":
+        state_dir = state_root()
+        entries = _load_trust(state_dir)
+        if not args.args or args.args[0] == "list":
+            print(json.dumps({"entries": entries}, indent=1))
+            return 0
+        if args.args[0] == "add" and len(args.args) == 2:
+            TrustList(entries + [args.args[1]])  # valida la entrada
+            _save_trust(state_dir, entries + [args.args[1]])
+            print("anadido: %s" % args.args[1])
+            return 0
+        if args.args[0] == "remove" and len(args.args) == 2:
+            _save_trust(state_dir, [e for e in entries if e != args.args[1]])
+            print("eliminado: %s" % args.args[1])
+            return 0
+        print("uso: trust list|add <ip|cidr|usuario>|remove <entrada>",
+              file=sys.stderr)
+        return 2
+
+    if args.command == "expire":
+        engine = _engine(args)
+        reverted = engine.expire()
+        print("revertidas: %d" % len(reverted))
+        return 0
+
+    engine = _engine(args)
+    if args.command == "status":
+        print(json.dumps({
+            "engine": "nexora-failguard",
+            "filters": [r["name"] for r in engine.rules],
+            "trust_entries": len(engine.trust.networks) + len(engine.trust.users),
+            "active_restrictions": len(engine.decisions.active_restrictions()),
+            "decisions_log": str(engine.decisions.path),
+        }, ensure_ascii=False, indent=1))
+        return 0
+
+    while True:
+        engine.poll()
+        engine.expire()
+        if args.command == "once":
+            return 0
+        time.sleep(10)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

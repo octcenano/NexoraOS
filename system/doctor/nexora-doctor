@@ -54,7 +54,7 @@ def check_disk():
 
 
 def check_services():
-    wanted = ["nexora-sentinel.service"]
+    wanted = ["nexora-sentinel.service", "nexora-guardian-core.service"]
     missing = []
     for unit in wanted:
         r = sh(["systemctl", "is-active", unit])

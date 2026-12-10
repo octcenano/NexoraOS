@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""nexora-netshield: inspeccion pasiva de trafico de red (implementacion propia).
+
+Comandos:
+  status                 estado y reglas cargadas
+  analyze <fichero.pcap> analiza una captura (inspeccion pasiva, sin interferir)
+  live [--interface IF]  captura pasiva AF_PACKET (requiere privilegios)
+  rules list             lista las reglas netshield cargadas
+"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from guardianlib import rules as rules_mod  # noqa: E402
+from guardianlib.events import state_root  # noqa: E402
+from guardianlib.netshield import NetShieldEngine, decode_frame, read_pcap  # noqa: E402
+
+RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
+
+
+def _rules():
+    if not RULES_DIR.is_dir():
+        return []
+    return [r for r in rules_mod.load_rules([str(RULES_DIR)])
+            if r.get("type") == "netshield"]
+
+
+def _engine(state_dir):
+    events = []
+
+    def on_event(ev):
+        events.append(ev)
+        out = state_dir / "netshield-events.jsonl"
+        with open(out, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(ev, ensure_ascii=False, sort_keys=True) + "\n")
+
+    return NetShieldEngine(_rules(), on_event=on_event), events
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="nexora-netshield")
+    parser.add_argument("command", nargs="?", default="status",
+                        choices=["status", "analyze", "live", "rules"])
+    parser.add_argument("args", nargs="*", help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    state_dir = state_root()
+
+    if args.command == "rules":
+        for rule in _rules():
+            print(json.dumps(rule, ensure_ascii=False, sort_keys=True))
+        return 0
+
+    engine, events = _engine(state_dir)
+
+    if args.command == "analyze":
+        if not args.args:
+            print("uso: analyze <fichero.pcap>", file=sys.stderr)
+            return 2
+        try:
+            engine.process_pcap(args.args[0])
+        except Exception as exc:
+            print("error de analisis: %s" % exc, file=sys.stderr)
+            return 1
+        print(json.dumps({"events": len(events), "stats": engine.stats},
+                         ensure_ascii=False, indent=1))
+        return 0
+
+    if args.command == "live":
+        import socket as _socket
+        try:
+            sock = _socket.socket(_socket.AF_PACKET, _socket.SOCK_RAW,
+                                  _socket.ntohs(0x0003))
+            sock.bind((args.args[0] if args.args else "eth0", 0))
+        except (OSError, PermissionError) as exc:
+            print("captura pasiva no disponible (%s): use analyze con un pcap"
+                  % exc, file=sys.stderr)
+            return 1
+        print("nexora-netshield: captura pasiva activa (no altera el trafico)")
+        try:
+            while True:
+                frame, _ = sock.recvfrom(65535)
+                pkt = decode_frame(time.time(), frame)
+                if pkt:
+                    engine.process_packet(pkt)
+        except KeyboardInterrupt:
+            return 0
+        finally:
+            sock.close()
+        return 0
+
+    print(json.dumps({
+        "engine": "nexora-netshield",
+        "mode": "inspeccion pasiva",
+        "rules": len(engine.rules.rules),
+        "offensive": False,
+        "note": "sin privilegios se usa el modo analyze sobre ficheros pcap",
+    }, ensure_ascii=False, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -67,6 +67,40 @@ Version beta coherente: ISO construida en CI, instalador propio, herramientas de
 - `nexora-ramopt`: `status` y `report` ejecutaban `mkdir` en `/etc/systemd` al arrancar y fallaban sin root; la escritura ahora ocurre solo en `apply`.
 - `nexora-sessiond`: el `match` sobre `&[String]` contra patrones `&str` no compilaba (E0308); convertido a `&str` antes del `match`.
 - Repositorio: `.gitignore` nuevo para artefactos de build (`__pycache__`, `target/`, ISO, logs de CI) y `Cargo.lock` versionado para los binarios de `system/desktop-rs`.
+## Guardian suite: seguridad nativa (Nexora Guardian, P2)
+
+### Nueva suite en system/security/ (implementacion propia, sin codigo de terceros)
+- Guardian Core (`nexora-guardian-core`): unico evaluador del bus de eventos
+  comun (JSONL con cursor de bytes), deduplicacion por identidad, puntuacion
+  de riesgo (tope de intel externa), correlacion entre motores por sujeto,
+  niveles de respuesta 1-6 (observacion, alerta, correlacion, confirmacion,
+  restriccion temporal, reversion), registro de decisiones con caducidad,
+  perfiles por hardware real y API local por socket Unix.
+- nexora-crowd: escenarios, reputacion con decaimiento, fuentes externas
+  opcionales (solo https autorizado, tope 5 MB/50k entradas, sha256
+  opcional), consentimiento explicito persistido, cache local que funciona
+  sin conexion y rechazo de indicadores privados/loopback (antimanipulacion).
+- nexora-failguard: lectura incremental de logs con offsets persistentes,
+  filtros .nrule con regex, ventanas deslizantes, listas de confianza
+  (IP/CIDR/usuario), restricciones temporales con caducidad y reversion.
+- nexora-netshield: lector pcap propio (formato estandar, ambos endiannesses
+  y resolucion micro/nanosegundo), decodificador Ethernet/VLAN/IPv4/IPv6/TCP/
+  UDP, reglas propias y anomalias (escaneo SYN, barrido de hosts);
+  inspeccion estrictamente pasiva (pcap o AF_PACKET de solo lectura).
+- Formato de reglas propio .nrule (failguard/netshield/correlation/scenario)
+  e importadores PARCIALES de fail2ban, Suricata y CrowdSec con limitaciones
+  documentadas; nunca se afirma compatibilidad completa.
+- Restricciones con sets nftables y `timeout` nativo (caducan en el kernel
+  aunque el daemon muera); sin privilegios se registran como propuestas
+  (`enforced: false`) y se declara honestamente.
+- Integraciones: unidades systemd con endurecimiento, nexora-nke (status y
+  ajuste de perfil por modo), nexora-watchdog y nexora-doctor (nueva unidad
+  supervisada), instalador e ISO (unidades copiadas, guardian-core y
+  failguard habilitados), Makefile y PKGBUILD.
+- 65 pruebas nuevas en tests/test_guardian.py (motores por separado,
+  correlacion, falsos positivos, caducidad/reversion, reglas e importadores,
+  humo de los cuatro CLI).
+- Documentacion: docs/GUARDIAN.md, security/README.md, security/rules/README.md.
 
 ## Beta 0.4.0: cierre de beta y procesos (2026-11-12)
 

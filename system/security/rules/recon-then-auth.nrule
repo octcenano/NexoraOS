@@ -1,0 +1,9 @@
+{
+  "type": "correlation",
+  "name": "recon-then-auth",
+  "window": 300,
+  "conditions": [
+    {"kind": "port_scan"},
+    {"kind": "auth_failure"}
+  ]
+}

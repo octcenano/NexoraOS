@@ -20,6 +20,7 @@ package() {
         "$srcdir"/../lens "$srcdir"/../bridge "$srcdir"/../ramopt \
         "$srcdir"/../tor "$srcdir"/../tuning "$srcdir"/../ebpf \
         "$srcdir"/../nke "$srcdir"/../watchdogs "$srcdir"/../session \
+        "$srcdir"/../security \
         "$pkgdir/usr/lib/nexora/"
   cp -a "$srcdir"/../units "$srcdir"/../docs "$pkgdir/usr/lib/nexora/"
   cp -a "$srcdir"/../README.md "$srcdir"/../Makefile "$pkgdir/usr/share/doc/nexoraos/"
@@ -39,5 +40,6 @@ package() {
                  "$srcdir"/../tor/units/*.service \
                  "$srcdir"/../nke/units/*.service \
                  "$srcdir"/../watchdogs/units/*.service "$srcdir"/../watchdogs/units/*.timer \
+                 "$srcdir"/../security/units/*.service \
                  "$pkgdir/usr/lib/systemd/system/"
 }

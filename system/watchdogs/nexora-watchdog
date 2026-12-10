@@ -11,7 +11,7 @@ STATE="$STATE_DIR/watchdog-state.json"
 INCIDENTS="$STATE_DIR/incidents.jsonl"
 [[ -f $STATE ]] || echo '{}' > "$STATE"
 
-UNITS="nexora-nke.service nexora-sentinel.service nexora-tor.service nexora-ramopt.service"
+UNITS="nexora-nke.service nexora-sentinel.service nexora-tor.service nexora-ramopt.service nexora-guardian-core.service nexora-failguard.service"
 
 unit_present() {
   [[ -e "/etc/systemd/system/$1" || -e "/usr/lib/systemd/system/$1" ]]

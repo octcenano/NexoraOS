@@ -105,7 +105,6 @@ class QueueOptimizer:
 
     def compatibility(self, iface: str) -> Dict[str, Any]:
         """Qué se puede hacer aquí, con datos reales y sin efectos."""
-        cur = self.current_qdisc(iface)
         tc = bool(self.tc_path())
         pk = bool(self.pkexec_path())
         iface_exists = os.path.exists(os.path.join(self.sys_net, iface))
@@ -114,10 +113,8 @@ class QueueOptimizer:
             "iface_exists": iface_exists,
             "tc": tc,
             "pkexec": pk,
-            "current": cur,
             "applicable": list(APPLICABLE_QDISCS),
-            "state": "ok" if (tc and pk and iface_exists and cur.get("state") == "ok")
-                     else UNAVAILABLE,
+            "state": "ok" if (tc and pk and iface_exists) else UNAVAILABLE,
         }
 
     # -- aplicación ----------------------------------------------------------------
@@ -347,7 +344,7 @@ class DnsOptimizer:
             mod["state"] = "applied"
             self._history.append(mod)
             return {"state": "ok", "modification": dict(mod), "verified": True}
-        restore = self._restore_mod(mod)
+        restore = self._restore_mod(mod, use_revert=True)
         return {"state": "error",
                 "note": "el DNS no quedó verificado tras aplicar; se restauró el estado previo",
                 "restore": restore}
@@ -374,17 +371,17 @@ class DnsOptimizer:
                     + ", ".join(missing)}
         return {"state": "ok"}
 
-    def _restore_mod(self, mod: Dict[str, Any]) -> Dict[str, Any]:
+    def _restore_mod(self, mod: Dict[str, Any], use_revert: bool = False) -> Dict[str, Any]:
         rc_path = self.resolvectl_path()
         pk = self.pkexec_path()
         if not rc_path or not pk:
             return {"state": UNAVAILABLE, "note": "sin resolvectl o sin pkexec: no se puede restaurar"}
         iface = mod["iface"]
         prev = list(mod.get("previous_servers") or [])
-        if prev:
-            argv = [pk, rc_path, "dns", iface] + prev
-        else:
+        if use_revert or not prev:
             argv = [pk, rc_path, "revert", iface]
+        else:
+            argv = [pk, rc_path, "dns", iface] + prev
         try:
             proc = self._runner(argv, capture_output=True, text=True, timeout=15)
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -392,9 +389,8 @@ class DnsOptimizer:
         if proc.returncode != 0:
             return {"state": "error",
                     "note": "restauración fallida, código " + str(proc.returncode)}
-        expected = prev if prev else []
-        if expected:
-            verified = self._verify(iface, expected)
+        if not use_revert and prev:
+            verified = self._verify(iface, prev)
             if verified.get("state") != "ok":
                 return {"state": "error", "note": "la restauración no se pudo verificar"}
         mod["state"] = "reverted"

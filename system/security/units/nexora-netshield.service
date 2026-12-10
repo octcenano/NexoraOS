@@ -1,0 +1,23 @@
+[Unit]
+Description=Nexora NetShield: inspeccion pasiva de red (opcional)
+After=network.target
+Documentation=file:///usr/share/doc/nexoraos/GUARDIAN.md
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/nexora/security/netshield/nexora-netshield status
+RemainAfterExit=yes
+MemoryHigh=48M
+MemoryMax=128M
+CPUQuota=10%
+Nice=10
+Environment=NEXORA_GUARDIAN_STATE_DIR=/var/lib/nexora/guardian
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/nexora/guardian
+PrivateTmp=yes
+
+# Unidad opcional de comprobacion. La captura en vivo (nexora-netshield live)
+# exige privilegios y no se habilita por defecto; el analisis habitual es
+# 'nexora-netshield analyze <captura.pcap>' (inspeccion pasiva).

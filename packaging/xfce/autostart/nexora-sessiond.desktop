@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Nexora Session Daemon
+Comment=Daemon de sesion de Nexora Desktop (Rust)
+Exec=nexora-sessiond run
+TryExec=nexora-sessiond
+Terminal=false
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

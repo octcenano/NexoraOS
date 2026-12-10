@@ -48,6 +48,13 @@ Fecha: 2026-11-13. Alcance: cierre de beta con Nexora Desktop completo, modos of
 
 ## 5. Pendientes declaradas
 
+Actualización 2026-11-28 (beta 0.9.0): el versionado se unifica en 0.9.0-beta
+(fuente única `nexora/__init__.py`, replicada en defaults.json y PKGBUILD),
+Nexora Desktop Fase 1 en Rust (nexora-sessiond + nexora-panel) compila y pasa
+sus tests en CI, la ISO se construye en CI en cada push, y el proceso de
+release queda documentado en docs/RELEASE.md. Los pendientes de abajo se
+mantienen; el checklist completo para v1.0.0 está en docs/RELEASE.md.
+
 - Crear el tag v0.4.0-beta manualmente (el conector de GitHub no permite crear tags): git tag v0.4.0-beta && git push origin v0.4.0-beta. Esto dispara release.yml (wheel + ISO + release borrador).
 - Confirmar los runs 54 a 56 de CI cuando la cola lo permita (solo cambios de documentación y borrado del ZIP respecto al run 53 verde).
 - Arranque de la ISO en QEMU o hardware.

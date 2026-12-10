@@ -20,24 +20,63 @@ case "$cmd" in
     jq -r '"arranques en ranura actual: \(.boot_count)"' "$STATE"
     ;;
   update)
-    other=b; [[ $(state_get active) == b ]] && other=a
-    echo "[core] creando snapshot de @root-a a @root-$other"
-    btrfs subvolume snapshot /@root-$(state_get active) /@root-$other
-    mount --bind /@root-$other /mnt 2>/dev/null || true
-    if [[ -x /mnt/usr/bin/pacman ]]; then
-      arch-chroot /mnt pacman -Syu --noconfirm
+    # Solo se puede actualizar desde una ranura conocida y con el arbol btrfs
+    # real (top-level), no desde rutas /@root-x que no existen en el subvolumen
+    # en ejecucion.
+    active=$(state_get active)
+    other=b
+    if [[ $active == b ]]; then other=a; fi
+    rootdev=$(findmnt -no SOURCE / 2>/dev/null || true)
+    rootdev=${rootdev%%\[*}
+    top=/run/nexora-ab
+    mkdir -p "$top" 2>/dev/null || true
+    updated=0
+    if [[ -n $rootdev && -b $rootdev ]] && mount -o subvolid=5 "$rootdev" "$top" 2>/dev/null; then
+      echo "[core] creando snapshot de @root-$active a @root-$other"
+      btrfs subvolume snapshot "$top/@root-$active" "$top/@root-$other"
+      if [[ -x $top/@root-$other/usr/bin/pacman ]]; then
+        arch-chroot "$top/@root-$other" pacman -Syu --noconfirm
+      else
+        echo "[core] aviso: la ranura @root-$other no tiene pacman; actualizando el sistema en ejecucion"
+        pacman -Syu --noconfirm
+      fi
+      umount "$top"
+      updated=1
     else
+      echo "[core] aviso: sin btrfs A/B accesible (¿sistema instalado por nexora-installer?); actualizando el sistema en ejecucion"
       pacman -Syu --noconfirm
     fi
-    state_set previous "$(state_get active)"
-    state_set pending "$other"
-    echo "[core] actualizacion lista en @root-$other. Se activara en el proximo arranque."
+    rmdir "$top" 2>/dev/null || true
+    if [[ $updated == 1 ]]; then
+      state_set previous "$active"
+      state_set pending "$other"
+      echo "[core] actualizacion lista en @root-$other. Arranque con la entrada GRUB 'NexoraOS (respaldo @root-$other)' para activarla."
+    fi
     ;;
   activate)
-    other=$(state_get pending); [[ -n $other ]] || { echo "sin actualizacion pendiente"; exit 0; }
-    state_set active "$other"; state_set pending ""
-    state_set boot_count 0
-    echo "[core] @root-$other activada. Reinicie para arrancar en ella."
+    # Ejecutado por nexora-core.service en cada arranque y manualmente.
+    # Concilia la ranura activa con la ranura realmente arrancada
+    # (rootflags=subvol=@root-<a|b> en /proc/cmdline).
+    booted=$(sed -n 's/.*rootflags=subvol=@root-\([ab]\).*/\1/p' /proc/cmdline 2>/dev/null || true)
+    pending=$(state_get pending)
+    if [[ -n $pending ]]; then
+      if [[ -n $booted && $booted == "$pending" ]]; then
+        state_set previous "$(state_get active)"
+        state_set active "$pending"
+        state_set pending ""
+        state_set boot_count 1
+        echo "[core] @root-$pending activada (arranque confirmado)."
+      else
+        echo "[core] actualizacion pendiente en @root-$pending: arranque con la entrada GRUB 'NexoraOS (respaldo @root-$pending)' para activarla."
+      fi
+      exit 0
+    fi
+    if [[ -n $booted && $booted != "$(state_get active)" ]]; then
+      state_set active "$booted"
+      echo "[core] ranura activa reconciliada con el arranque: @root-$booted"
+      exit 0
+    fi
+    echo "sin actualizacion pendiente"
     ;;
   rollback)
     prev=$(state_get previous); [[ -n $prev ]] || { echo "no hay ranura previa"; exit 1; }

@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Rust (system/desktop-rs)
+target/
+
+# Artefactos de la ISO y de CI
+out/
+*.iso
+*.log
+compile.log
+test-output.log
+smoke.log
+build.log
+pacman.log
+iso.log
+shellcheck.log
+validate.log
+gitleaks
+gitleaks.tgz
+
+# Entornos locales
+.venv/
+venv/
+
+# Perfil archiso ensamblado y artefactos de construccion
+system/archiso/nexoraos/
+system/work/
+system/out/
+dist/
+build/

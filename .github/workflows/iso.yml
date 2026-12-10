@@ -23,7 +23,7 @@ jobs:
             bash -e -c '
               pacman-key --init
               pacman -Sy --noconfirm archlinux-keyring
-              pacman -Syu --noconfirm archiso git rsync jq
+              pacman -Syu --noconfirm archiso git rsync jq python python-build python-installer python-setuptools python-wheel rust pkgconf gtk3
               cd system
               bash archiso/build.sh assemble
               bash archiso/build.sh iso

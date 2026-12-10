@@ -1,5 +1,72 @@
 # Changelog
 
+## Correccion de errores funcionales (rama `vibe/estabilizacion-distro`)
+
+### Corregido
+
+- `nexora-core update` no funcionaba desde la ranura A (caso normal tras instalar): la seleccion de ranura usaba un `[[ ]] &&` que abortaba con `set -e` cuando la condicion era falsa. Ademas, el snapshot usaba rutas `/@root-x` que no existen desde un sistema arrancado con `rootflags=subvol=@root-a`; ahora monta el top-level btrfs (`subvolid=5`) para crear la ranura y ejecuta `pacman -Syu` dentro de la ranura nueva.
+- `nexora-core activate` concilia ahora la ranura activa con la realmente arrancada (`rootflags=subvol=@root-*` en `/proc/cmdline`): arrancar la entrada de respaldo `@root-b` promueve esa ranura; ya no marca como activa una ranura que no se esta ejecutando.
+- Instalador: `GRUB_DEFAULT=saved` + `GRUB_SAVEDEFAULT=true`, de modo que arrancar una vez la ranura de respaldo la convierte en predeterminada (cambio de ranura persistente).
+- `nexora-hwprofile`: si `/etc/nexora/hwprofile.conf` no existe (lo normal), el `[[ -f ]] && source` abortaba el script con `set -e`; `nexora-perf <perfil>` fallaba siempre. Ahora el fichero opcional solo se carga si existe.
+- `nexora-cell`: el bucle de busqueda de manifiesto abortaba cuando no habia manifiesto (caso normal); ahora solo se ejecuta con manifiesto o con los valores por defecto.
+- `nexora-stealth.service` usaba `%I` sin ser plantilla (la instancia quedaba vacia y el oneshot fallaba): convertida en plantilla `nexora-stealth@.service`; el instalador habilita `nexora-stealth@<nivel>` cuando se elige sigilo.
+- `nexora-doctor.timer` referenciaba un servicio inexistente: anadido `nexora-doctor.service` (oneshot, con `SuccessExitStatus=1` porque el exit 1 significa "incidencias informadas", no fallo de la unidad).
+- Pruebas QEMU: instalacion de `qemu-utils` (`qemu-img`) en el workflow; esperas de arranque ampliadas para TCG (1-3 min en live, 90 s antes del login en el sistema instalado).
+
+## Estabilizacion de distribucion (rama `vibe/estabilizacion-distro`)
+
+### Corregido (instalacion, critico)
+
+- `nexora-installer`: el modo `--auto --yes` ya es desatendido de verdad: contrasena obligatoria via `--password` (antes caia en un `passwd` interactivo que bloqueaba la instalacion).
+- `nexora-installer`: `sudo` estaba ausente de la lista de paquetes aunque se creaba `/etc/sudoers.d/wheel`; anadido. Anadidos tambien `zram-generator` (+ `/etc/systemd/zram-generator.conf`) en lugar de habilitar a ciegas `systemd-zram-setup@zram0` (unidad que no existia y abortaba el instalador por `set -e`).
+- `nexora-installer`: layout normalizado. Antes copiaba el arbol del repo y las rutas de unidades (`tools/sentinel/...`) y los enlaces (`tools/*/nexora-*`) no coincidian: los `cp` fallaban y el instalador moria tras pacstrap. Ahora `system/` es la fuente canonica (`/usr/lib/nexora/tools/<componente>/`) con enlaces de compatibilidad `/usr/lib/nexora/<componente>` y CLI en `/usr/local/bin`.
+- `nexora-installer`: instalacion real de la CLI Python `nexora` en el destino (wheel incluido en la ISO; antes no se instalaba).
+- GRUB: entrada de respaldo `@root-b` corregida (antes apuntaba a `/boot/vmlinuz-linux` dentro de btrfs sin prefijo de subvolumen: no arrancaba). Ahora resuelve por modo: UEFI busca el ESP (kernel compartido) y BIOS usa `/@root-b/boot/...`; microcode incluido.
+- Recuperacion: trap de salida que imprime las ultimas lineas del registro y desmonta `/mnt` ante cualquier fallo; limpieza de firmas previas del disco (`wipefs`); habilitacion tolerante de unidades (una unidad ausente ya no aborta la instalacion).
+- Escritorio: el instalador instala XFCE + LightDM + capa Nexora (tema, autostart) y habilita LightDM; `nexora-core.service` (activacion A/B) ahora se copia y habilita (antes su unidad apuntaba a `/usr/bin/nexora-core`, ruta inexistente, y no se copiaba).
+- Consola serial: la ISO lleva `console=ttyS0,115200` y autologin root por serial (instalacion y pruebas headless).
+
+### Corregido (integracion y duplicados)
+
+- Un solo perfil ISO y un solo pipeline: retirado el perfil legacy `packaging/archiso` (con el instalador antiguo `install-nexora.sh` ya retirado y version 0.4.0); `scripts/build-iso.sh` usa el perfil canonico; el job `iso-build` de CI valida la fuente y `iso.yml` construye la ISO.
+- Unidades systemd: `nexora-core.service` corregido; retirada `nexora-watchdog.user.service` (duplicada del watchdog del sistema); PKGBUILD `nexoraos-tools` actualizado (0.9.0): incluye NKE/watchdog/session, instala todas las unidades y crea enlaces en `/usr/bin`.
+- Version de la ISO sincronizada con `nexora/__init__.py` (0.9.0-beta) y `install_dir=nexora`.
+
+### Anadido
+
+- Pruebas reproducibles de distribucion: `scripts/test-iso-boot.sh` (arranque UEFI/BIOS en QEMU) y `scripts/test-install-qemu.sh` (instalacion desatendida completa + primer arranque + red + paquetes + RAM), workflow `Distro Test NexoraOS` (bajo demanda) y `docs/DISTRO-VALIDATION.md`.
+- Autostart de Nexora Desktop Rust (`nexora-sessiond`, `nexora-panel`) con TryExec, de modo que solo se activan si los binarios estan presentes.
+
+## Beta 0.9.0 (2026-11-28)
+
+### Resumen
+
+Version beta coherente: ISO construida en CI, instalador propio, herramientas del sistema completas y Nexora Desktop Fase 1 en Rust. La fuente de version es `nexora/__init__.py` (`0.9.0-beta`), replicada en `defaults.json` y `PKGBUILD`. Como publicar: `docs/RELEASE.md`.
+
+### Añadido en este ciclo (0.5 a 0.9)
+
+- Instalador exclusivo `nexora-installer` (interactivo y `--auto`, menus, perfiles, sigilo, resumen; sustituye a archinstall): A/B en btrfs con `@root-b` identica desde el inicio, GRUB con respaldo, es_ES, registro en `/var/log`, y ISO con lista propia minima de 17 paquetes.
+- `nexora-nke` (nucleo adaptativo: unifica Sentinel/Guardian/Core, 5 modos, recuperacion automatica) y `nexora-watchdog` (supervision y reinicio de daemons); el instalador habilita NKE y watchdog.
+- P1 ampliacion: `nexora-av-console` (eventos, auditoria, cuarentena autorizada, integracion NetWall), `nexora-supervisor` (salud: bloqueos, huerfanos, recuperacion controlada, mantenimiento) y `nexora-session` (Aura, audio, notificaciones, escritorio, preferencias, huella audiovisual con chime propio).
+- Nexora Desktop Fase 1 en Rust: `nexora-sessiond` (demonio de sesion, std puro, con tests) y `nexora-panel` GTK3; CI de escritorio y integracion opcional en la ISO.
+
+### Corregido
+
+- NGNE: parser de ping con formato real (valores separados por barras); rutas de tc/pkexec/resolvectl inexistentes declaradas como no disponible; tests alineados con el contrato de restauracion verificada y fixture de `/proc/net/route` en little-endian.
+- `nexora-ramopt`: la escritura en /etc ocurre solo en apply; status/report/trim no tocan nada sin root.
+- `nexora-doctor`: binarios ausentes (pacman/systemctl) manejados con elegancia en hosts no Arch; sin traceback.
+- `nexora-sessiond`: compilacion corregida (E0308 en el match de argumentos).
+- Repositorio: `.gitignore` nuevo y `Cargo.lock` versionado.
+
+## Correcciones de CI y calidad (2026-11-28)
+
+### Corregido
+- NGNE (`nexora/gaming/network`): el parser de ping leía el rtt como tokens separados por espacios, pero ping real imprime `min/avg/max/mdev` separado por barras; `avg_ms` y `jitter_ms` salían siempre vacíos. Ahora se parsea el formato real.
+- NGNE: las rutas de `tc`, `pkexec` y `resolvectl` configuradas pero inexistentes se usaban igualmente y el fallo aparecía tarde (en el ejecutor). Ahora se resuelven con comprobación de existencia y el estado se declara `unavailable`.
+- Tests de NGNE desalineados con el contrato real: fixture de gateway en big-endian (el kernel imprime `/proc/net/route` en little-endian: 192.168.1.1 → `0101A8C0`), helper `make_diag` que duplicaba `ping_path` al sobrescribirlo, índices de argv que no contaban la lectura previa de la cola, guion DNS que esperaba `revert` en lugar de la restauración verificada con los servidores previos, y motor sin guion para la lectura de `tc` en `diagnose`.
+- `nexora-ramopt`: `status` y `report` ejecutaban `mkdir` en `/etc/systemd` al arrancar y fallaban sin root; la escritura ahora ocurre solo en `apply`.
+- `nexora-sessiond`: el `match` sobre `&[String]` contra patrones `&str` no compilaba (E0308); convertido a `&str` antes del `match`.
+- Repositorio: `.gitignore` nuevo para artefactos de build (`__pycache__`, `target/`, ISO, logs de CI) y `Cargo.lock` versionado para los binarios de `system/desktop-rs`.
 ## Guardian suite: seguridad nativa (Nexora Guardian, P2)
 
 ### Nueva suite en system/security/ (implementacion propia, sin codigo de terceros)

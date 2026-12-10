@@ -53,7 +53,7 @@ def _hex_to_ip(hex_value: str) -> Optional[str]:
         return None
     if len(raw) != 4:
         return None
-    return ".".join(str(b) for b in raw)
+    return ".".join(str(b) for b in reversed(raw))
 
 
 class NetworkDiagnostics:
@@ -256,12 +256,14 @@ class NetworkDiagnostics:
                         except ValueError:
                             pass
             if "min/avg/max" in line and "=" in line:
+                # ping imprime "rtt min/avg/max/mdev = 0.9/1.2/2.0/0.3 ms":
+                # los cuatro valores van separados por barras en un token.
                 values = line.split("=", 1)[1].split()
                 if values:
-                    parts = values[0].split("/")
-                    if len(parts) == 4:
+                    fields = values[0].split("/")
+                    if len(fields) >= 4:
                         try:
-                            rtt = [float(v) for v in parts]
+                            rtt = [float(v) for v in fields[:4]]
                         except ValueError:
                             rtt = None
         entry: Dict[str, Any] = {

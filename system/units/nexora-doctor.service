@@ -1,0 +1,13 @@
+[Unit]
+Description=NexoraOS: autodiagnostico y autocuracion (nexora-doctor)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/nexora/doctor/nexora-doctor
+# Exit 1 = incidencias encontradas (el informe es el resultado, no un fallo).
+SuccessExitStatus=1
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

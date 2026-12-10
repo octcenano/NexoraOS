@@ -1,0 +1,65 @@
+name: Distro Test NexoraOS
+
+# Pruebas reproducibles de distribucion (solo bajo demanda, son lentas en TCG):
+#   1. Construccion de la ISO (contenedor privilegiado con archiso).
+#   2. Arranque UEFI y BIOS en QEMU.
+#   3. Instalacion desatendida completa (--auto --yes) en disco virtual.
+#   4. Primer arranque del sistema instalado: servicios, CLI, red y paquetes.
+on:
+  workflow_dispatch:
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias de construccion
+        run: |
+          pacman-key --init
+          pacman -Sy --noconfirm archlinux-keyring
+          pacman -Syu --noconfirm archiso git rsync jq python python-build python-installer python-setuptools python-wheel
+      - name: Generar ISO
+        run: |
+          cd system
+          bash archiso/build.sh assemble
+          bash archiso/build.sh iso
+      - name: Verificar ISO
+        run: |
+          test -n "$(ls system/out/*.iso)"
+          sha256sum system/out/*.iso
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexoraos-iso
+          path: system/out/
+          retention-days: 7
+
+  boot-and-install:
+    needs: build-iso
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexoraos-iso
+          path: iso-out/
+      - name: QEMU y OVMF
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf
+      - name: Arranque BIOS
+        run: |
+          iso=$(ls iso-out/*.iso)
+          sudo -E bash scripts/test-iso-boot.sh "$iso" bios 600 || { echo "::error::arranque BIOS fallido"; exit 1; }
+      - name: Arranque UEFI
+        run: |
+          iso=$(ls iso-out/*.iso)
+          sudo -E bash scripts/test-iso-boot.sh "$iso" uefi 600 || { echo "::error::arranque UEFI fallido"; exit 1; }
+      - name: Instalacion desatendida y primer arranque
+        run: |
+          iso=$(ls iso-out/*.iso)
+          # Sin KVM en el runner: TCG. El instalador tarda; 8 GB de disco virtual.
+          sudo -E bash scripts/test-install-qemu.sh "$iso" 8 bios || { echo "::error::instalacion/primer arranque fallidos"; exit 1; }

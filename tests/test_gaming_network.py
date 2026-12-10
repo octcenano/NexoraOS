@@ -137,7 +137,9 @@ def make_env(tmp):
     os.makedirs(os.path.dirname(route), exist_ok=True)
     with open(route, "w", encoding="utf-8") as fh:
         fh.write("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n")
-        fh.write("eth0\t00000000\tC0A80101\t0003\t0\t0\t100\t00000000\t0\t0\t0\n")
+        # Gateway en hex little-endian como lo imprime el kernel en
+        # /proc/net/route: 192.168.1.1 -> 0101A8C0.
+        fh.write("eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n")
         fh.write("wlan0\t00000000\t00000000\t0001\t0\t0\t600\t00000000\t0\t0\t0\n")
 
     wireless = os.path.join(tmp, "proc", "net", "wireless")
@@ -165,9 +167,12 @@ def make_env(tmp):
 
 
 def make_diag(env, runner=None, iw_path=None, **kw):
-    params = dict(sys_net=env["sys_net"], route_path=env["route"],
-                  wireless_path=env["wireless"], resolv_path=env["resolv"],
-                  runner=runner, ping_path=env["ping"], iw_path=iw_path)
+    params = dict(
+        sys_net=env["sys_net"], route_path=env["route"],
+        wireless_path=env["wireless"], resolv_path=env["resolv"],
+        runner=runner, iw_path=iw_path,
+    )
+    params.setdefault("ping_path", env["ping"])
     params.update(kw)
     return NetworkDiagnostics(**params)
 
@@ -694,7 +699,9 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(u3["state"], "unavailable")
 
     def test_health_check_y_diagnose(self):
-        engine = make_engine(self.env)
+        opt_runner = QueueFakeRunner()
+        opt_runner.queue("qdisc show", out=SHOW_NOQUEUE)
+        engine = make_engine(self.env, opt_runner=opt_runner)
         self.assertTrue(engine.health_check())
         d = engine.diagnose()
         self.assertIn("latency", d["diagnostics"])

@@ -37,7 +37,7 @@ Cada sección declara su estado: `ok`, `no_data` (sin datos, p. ej. sin batería
 
 ## Instalación
 
-El PKGBUILD instala la sesión (`/usr/bin/nexora-session`), el autostart, los scripts xfconf y el tema. Dependencias opcionales: `xfce4`, `python-gobject`, `gtk3`, `libnotify`. La ISO incluye la pila XFCE (`packaging/archiso/packages.x86_64`).
+El PKGBUILD instala la sesión (`/usr/bin/nexora-session`), el autostart, los scripts xfconf y el tema. Dependencias opcionales: `xfce4`, `python-gobject`, `gtk3`, `libnotify`. La ISO incluye la pila XFCE (`system/archiso/packages.nexora`).
 
 ## Rendimiento
 

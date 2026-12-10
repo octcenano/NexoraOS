@@ -58,20 +58,29 @@ jobs:
             tail -n 30 pacman.log | sed 's/^/::error::/'
           fi
           exit $status
-      - name: Construir ISO
+      - name: Construir ISO (perfil canónico system/archiso)
         run: |
           set -o pipefail
           status=0
-          python -m build --wheel --no-isolation > iso.log 2>&1 || status=$?
-          mkdir -p out
-          cp dist/*.whl packaging/archiso/airootfs/root/
-          mkarchiso -v -w out/work -o out packaging/archiso >> iso.log 2>&1 || status=$?
+          cd system
+          bash archiso/build.sh assemble > iso.log 2>&1 || status=$?
+          if [ "$status" -eq 0 ]; then
+            bash archiso/build.sh iso >> iso.log 2>&1 || status=$?
+          fi
+          cd ..
+          tail -n 40 iso.log
           if [ "$status" -ne 0 ]; then
             tail -n 40 iso.log | sed 's/^/::error::/'
             exit $status
           fi
-          sha256sum out/*.iso > out/*.iso.sha256 2>/dev/null || \
-            sha256sum out/*.iso > out/iso.sha256
+          mkdir -p out
+          ISO=$(find system/out -maxdepth 1 -name '*.iso' -print -quit)
+          if [ -z "$ISO" ]; then
+            echo '::error::build.sh terminó pero no hay .iso en system/out/'
+            exit 1
+          fi
+          cp "$ISO" out/
+          sha256sum "$ISO" > "out/$(basename "$ISO").sha256"
           ls -la out/
       - uses: actions/upload-artifact@v4
         with:

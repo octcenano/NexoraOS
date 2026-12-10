@@ -68,7 +68,11 @@ jobs:
           fi
           exit $status
       - name: Validación de configuración
-        run: python -c "import json; json.load(open('config/defaults.json')); print('defaults.json OK')"
+        run: |
+          python -c "import json; json.load(open('config/defaults.json')); print('defaults.json OK')"
+          # La copia empaquetada (nexora/config/defaults.json) debe ser idéntica
+          # a la fuente (config/defaults.json) para que no haya deriva de config.
+          cmp config/defaults.json nexora/config/defaults.json
       - name: Publicar diagnóstico en un issue (los logs requieren sesión)
         if: failure()
         env:

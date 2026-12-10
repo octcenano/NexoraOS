@@ -33,7 +33,7 @@ Estado: las unidades están escritas y endurecidas (Restart acotado, NoNewPrivil
 
 ## ISO live (archiso)
 
-`packaging/archiso/` es un perfil en formato archiso actual con la CLI preinstalada en el live (el wheel se copia a `airootfs/root/` y `install-nexora.sh` lo instala al arrancar).
+El perfil canónico de la ISO es `system/archiso/` (ensamblado desde el releng de Arch): `system/archiso/build.sh` compila la CLI (wheel), la instala en el live, copia las herramientas de `system/` y la capa XFCE, y conserva el wheel en el live para que `nexora-installer` lo instale en el sistema destino.
 
 ```bash
 sudo pacman -S archiso

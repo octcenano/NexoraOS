@@ -25,6 +25,26 @@ VALID_STEALTH="lite balanced advanced isolated"
 log() { echo "[instalador] $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+validate_config() {
+  [[ $HOSTNAME_NX =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] \
+    || die "hostname invalido: $HOSTNAME_NX"
+  [[ $TZ_NX =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ && -f /usr/share/zoneinfo/$TZ_NX ]] \
+    || die "zona horaria invalida: $TZ_NX"
+  [[ $LOCALE_NX =~ ^[A-Za-z0-9_.-]+(@[A-Za-z0-9_.-]+)?$ && -f /usr/share/i18n/locales/$LOCALE_NX ]] \
+    || die "locale invalido: $LOCALE_NX"
+  [[ $KEYMAP_NX =~ ^[A-Za-z0-9_.-]+$ ]] || die "keymap invalido: $KEYMAP_NX"
+  [[ $USER_NAME =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "usuario invalido: $USER_NAME"
+  if ! printf '%s\n' $VALID_PROFILES | grep -qx "$PROFILE_NX"; then
+    die "perfil invalido: $PROFILE_NX"
+  fi
+  if [[ -n $STEALTH_NX ]] && ! printf '%s\n' $VALID_STEALTH | grep -qx "$STEALTH_NX"; then
+    die "nivel de sigilo invalido: $STEALTH_NX"
+  fi
+  [[ -n $USER_PASS ]] || die "la contrasena no puede estar vacia"
+  [[ $USER_PASS != *$'\n'* && $USER_PASS != *$'\r'* ]] \
+    || die "la contrasena no puede contener saltos de linea"
+}
+
 # Recuperacion ante instalaciones fallidas: nunca dejar /mnt montado ni dejar
 # el fallo sin explicacion. El disco queda particionado; reejecutar el
 # instalador vuelve a partir de cero (wipefs + reparticione).
@@ -39,6 +59,7 @@ cleanup() {
     echo "El disco $DISK puede haber quedado particionado: reejecute" >&2
     echo "nexora-installer para empezar de cero; no se activa arranque parcial." >&2
     echo "==================================================" >&2
+    umount -R /mnt-ab 2>/dev/null || true
     umount -R /mnt 2>/dev/null || true
   fi
 }
@@ -100,14 +121,6 @@ done
 
 [[ $EUID == 0 ]] || die "ejecute como root (desde el ISO live de NexoraOS)"
 command -v pacstrap >/dev/null || die "arch-install-scripts ausente: use el ISO live de NexoraOS"
-if ! printf '%s\n' $VALID_PROFILES | grep -qx "$PROFILE_NX"; then die "perfil invalido: $PROFILE_NX"; fi
-if [[ -n $STEALTH_NX ]] && ! printf '%s\n' $VALID_STEALTH | grep -qx "$STEALTH_NX"; then die "nivel de sigilo invalido: $STEALTH_NX"; fi
-if [[ $USER_NAME =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then :; else die "usuario invalido: $USER_NAME"; fi
-[[ -f /usr/share/zoneinfo/$TZ_NX ]] || die "zona horaria invalida: $TZ_NX"
-[[ -f /usr/share/i18n/locales/$LOCALE_NX ]] || die "locale invalido: $LOCALE_NX"
-if [[ $MODE == auto && -z $USER_PASS ]]; then
-  die "modo auto desatendido requiere --password (o use el modo interactivo)"
-fi
 
 mkdir -p /var/log
 exec > >(tee -a "$LOG") 2>&1
@@ -144,6 +157,11 @@ if [[ $MODE == interactive ]]; then
   read -rsp "Contrasena de $USER_NAME: " USER_PASS; echo
   read -rsp "Repita la contrasena: " USER_PASS2; echo
   [[ "$USER_PASS" == "$USER_PASS2" ]] || die "las contrasenas no coinciden"
+fi
+
+validate_config
+if [[ $MODE == auto && -z $USER_PASS ]]; then
+  die "modo auto desatendido requiere --password (o use el modo interactivo)"
 fi
 
 echo "-------------------- RESUMEN --------------------"
@@ -201,8 +219,8 @@ if [[ $BOOT == uefi ]]; then mount "$PART_EFI" /mnt/boot; fi
 
 # ---------------------------------------------------------- 5. Sistema base
 log "5/6 instalando sistema base, escritorio y herramientas NexoraOS"
-PKGS="base linux linux-firmware grub efibootmgr networkmanager btrfs-progs \
-      sudo jq python python-pip nftables zram-generator \
+PKGS="base linux linux-firmware intel-ucode amd-ucode grub efibootmgr networkmanager btrfs-progs \
+      sudo jq python python-pip nftables zram-generator dosfstools \
       xorg-server xfce4 xfce4-terminal thunar network-manager-applet \
       xfce4-power-manager lightdm lightdm-gtk-greeter \
       gtk3 python-gobject libnotify pipewire pipewire-pulse nano \
@@ -217,10 +235,13 @@ for d in /mnt/usr/lib/nexora/tools/*/; do
   name=$(basename "$d")
   ln -sfn "tools/$name" "/mnt/usr/lib/nexora/$name"
 done
-find /mnt/usr/lib/nexora/tools -maxdepth 2 -type f -name 'nexora-*' -exec chmod +x {} +
-for b in /mnt/usr/lib/nexora/tools/*/nexora-*; do
-  if [[ -f $b ]]; then ln -sf "$b" "/mnt/usr/local/bin/$(basename "$b")"; fi
-done
+find /mnt/usr/lib/nexora/tools -type d -name __pycache__ -prune -exec rm -rf {} +
+find /mnt/usr/lib/nexora/tools -type f -name '*.pyc' -delete
+find /mnt/usr/lib/nexora/tools -type f -name 'nexora-*' ! -path '*/units/*' -exec chmod +x {} +
+while IFS= read -r -d '' b; do
+  rel=${b#/mnt/usr/lib/nexora/tools/}
+  ln -sfn "/usr/lib/nexora/tools/$rel" "/mnt/usr/local/bin/$(basename "$b")"
+done < <(find /mnt/usr/lib/nexora/tools -type f -name 'nexora-*' ! -path '*/units/*' -print0)
 WHEEL=$(find /usr/lib/nexora/wheel -maxdepth 1 -name 'nexora_os-*.whl' -print -quit 2>/dev/null || true)
 if [[ -n $WHEEL ]]; then
   cp "$WHEEL" /mnt/root/
@@ -241,28 +262,29 @@ for b in /usr/local/bin/nexora-sessiond /usr/local/bin/nexora-panel; do
   if [[ -x $b ]]; then cp "$b" /mnt/usr/local/bin/; fi
 done
 
-# Unidades systemd de las herramientas (una sola fuente: tools/<c>/units).
-shopt -s nullglob
-for udir in /mnt/usr/lib/nexora/tools/*/units; do
-  for u in "$udir"/*.service "$udir"/*.timer; do
-    cp "$u" /mnt/etc/systemd/system/
-  done
-done
-shopt -u nullglob
+# Unidades systemd de todas las herramientas, incluida la capa anidada.
+mkdir -p /mnt/etc/systemd/system
+while IFS= read -r -d '' u; do
+  install -m 644 "$u" /mnt/etc/systemd/system/
+done < <(find /mnt/usr/lib/nexora/tools -type f \( -name '*.service' -o -name '*.timer' \) -print0)
 mkdir -p /mnt/var/lib/nexora/core
 echo '{"active":"a","previous":null,"boot_count":0}' > /mnt/var/lib/nexora/core/state.json
 
 # ---------------------------------------------------------- 6. Configuracion
 log "6/6 configurando el sistema"
-arch-chroot /mnt bash -e <<CHROOT
-echo "$HOSTNAME_NX" > /etc/hostname
-printf '127.0.0.1\tlocalhost\n::1\t\tlocalhost\n127.0.1.1\t$HOSTNAME_NX\n' > /etc/hosts
-echo "$LOCALE_NX UTF-8" > /etc/locale.gen
+arch-chroot /mnt bash -e -s -- "$HOSTNAME_NX" "$LOCALE_NX" "$KEYMAP_NX" "$TZ_NX" <<'CHROOT'
+hostname_nx=$1
+locale_nx=$2
+keymap_nx=$3
+tz_nx=$4
+printf '%s\n' "$hostname_nx" > /etc/hostname
+printf '127.0.0.1\tlocalhost\n::1\t\tlocalhost\n127.0.1.1\t%s\n' "$hostname_nx" > /etc/hosts
+printf '%s UTF-8\n' "$locale_nx" > /etc/locale.gen
 locale-gen
-echo "LANG=$LOCALE_NX" > /etc/locale.conf
-echo "KEYMAP=$KEYMAP_NX" > /etc/vconsole.conf
-ln -sf "/usr/share/zoneinfo/$TZ_NX" /etc/localtime
-cat > /etc/systemd/zram-generator.conf <<ZRAM
+printf 'LANG=%s\n' "$locale_nx" > /etc/locale.conf
+printf 'KEYMAP=%s\n' "$keymap_nx" > /etc/vconsole.conf
+ln -sf "/usr/share/zoneinfo/$tz_nx" /etc/localtime
+cat > /etc/systemd/zram-generator.conf <<'ZRAM'
 [zram0]
 compression-algorithm = zstd
 size = min(ram / 2, 8192)
@@ -284,8 +306,9 @@ enable_units NetworkManager.service lightdm.service nexora-core.service \
              nexora-nke.service nexora-ramopt.service nexora-ramopt.timer \
              nexora-watchdog.timer serial-getty@ttyS0.service
 
+arch-chroot /mnt groupadd -f wheel
 arch-chroot /mnt useradd -m -G wheel -s /bin/bash "$USER_NAME"
-echo "$USER_NAME:$USER_PASS" | arch-chroot /mnt chpasswd
+printf '%s:%s\n' "$USER_NAME" "$USER_PASS" | arch-chroot /mnt chpasswd
 mkdir -p /mnt/etc/sudoers.d
 echo "%wheel ALL=(ALL:ALL) ALL" > /mnt/etc/sudoers.d/wheel
 chmod 440 /mnt/etc/sudoers.d/wheel
@@ -301,9 +324,6 @@ if [[ -n $STEALTH_NX ]]; then
   arch-chroot /mnt systemctl enable tor.service 2>/dev/null || true
   arch-chroot /mnt systemctl enable "nexora-stealth@$STEALTH_NX.service" 2>/dev/null || true
 fi
-
-log "instantanea identica en @root-b (rollback valido desde el inicio)"
-btrfs subvolume snapshot /mnt/@root-a /mnt/@root-b
 
 log "instalando GRUB con entrada de respaldo A/B"
 UCODE="intel-ucode.img"
@@ -337,20 +357,28 @@ MENU
 GRUB
 fi
 chmod +x /mnt/etc/grub.d/40_nexora_ab
-arch-chroot /mnt bash -e <<GRUBCHROOT
+arch-chroot /mnt bash -e -s -- "$BOOT" "$DISK" <<'GRUBCHROOT'
+boot_mode=$1
+disk=$2
 # Cambio de ranura A/B persistente: arrancar una vez la entrada de respaldo
 # la guarda como predeterminada (GRUB_SAVEDEFAULT).
 grep -q '^GRUB_DEFAULT=' /etc/default/grub \
   && sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=saved/' /etc/default/grub \
-  || echo 'GRUB_DEFAULT=saved' >> /etc/default/grub
-grep -q '^GRUB_SAVEDEFAULT=' /etc/default/grub || echo 'GRUB_SAVEDEFAULT=true' >> /etc/default/grub
-if [[ "$BOOT" == uefi ]]; then
+  || printf '%s\n' 'GRUB_DEFAULT=saved' >> /etc/default/grub
+grep -q '^GRUB_SAVEDEFAULT=' /etc/default/grub || printf '%s\n' 'GRUB_SAVEDEFAULT=true' >> /etc/default/grub
+if [[ "$boot_mode" == uefi ]]; then
   grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=NexoraOS
 else
-  grub-install --target=i386-pc "$DISK"
+  grub-install --target=i386-pc "$disk"
 fi
 grub-mkconfig -o /boot/grub/grub.cfg
 GRUBCHROOT
+
+log "instantanea identica en @root-b (rollback valido desde el inicio)"
+mkdir -p /mnt-ab
+mount -o subvolid=5 "$PART_ROOT" /mnt-ab
+btrfs subvolume snapshot /mnt-ab/@root-a /mnt-ab/@root-b
+umount /mnt-ab
 
 sync
 umount -R /mnt 2>/dev/null || { umount /mnt/boot 2>/dev/null || true; umount /mnt/home 2>/dev/null || true; umount /mnt 2>/dev/null || true; }

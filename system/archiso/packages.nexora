@@ -15,6 +15,7 @@ squashfs-tools
 grub
 efibootmgr
 arch-install-scripts
+archiso
 # --- red y almacenamiento
 networkmanager
 btrfs-progs

@@ -7,39 +7,33 @@ arch=('any')
 license=('GPL3')
 depends=('python' 'jq' 'nftables' 'tor' 'torsocks' 'zram-generator' 'bubblewrap' 'podman' 'age')
 optdepends=('nyx: monitor de Tor' 'tpm2-tools: sellado de Vault' 'scx-schedulers: planificadores sched_ext')
+source=("git+https://github.com/octcenano/NexoraOS.git#tag=v$pkgver")
+sha256sums=('SKIP')
 
 build() { :; }
 
 package() {
+  local src="$srcdir/NexoraOS/system"
   install -d "$pkgdir/usr/lib/nexora" "$pkgdir/usr/bin" \
             "$pkgdir/usr/lib/systemd/system" "$pkgdir/usr/share/doc/nexoraos"
-  cp -a "$srcdir"/../sentinel "$srcdir"/../core "$srcdir"/../blueprint \
-        "$srcdir"/../app-time "$srcdir"/../cell "$srcdir"/../netwall \
-        "$srcdir"/../vault "$srcdir"/../persona "$srcdir"/../privacy \
-        "$srcdir"/../perf "$srcdir"/../doctor "$srcdir"/../guardian \
-        "$srcdir"/../lens "$srcdir"/../bridge "$srcdir"/../ramopt \
-        "$srcdir"/../tor "$srcdir"/../tuning "$srcdir"/../ebpf \
-        "$srcdir"/../nke "$srcdir"/../watchdogs "$srcdir"/../session \
-        "$srcdir"/../security \
+  cp -a "$src"/sentinel "$src"/core "$src"/blueprint \
+        "$src"/app-time "$src"/cell "$src"/netwall \
+        "$src"/vault "$src"/persona "$src"/privacy \
+        "$src"/perf "$src"/doctor "$src"/guardian \
+        "$src"/lens "$src"/bridge "$src"/ramopt \
+        "$src"/tor "$src"/tuning "$src"/ebpf \
+        "$src"/nke "$src"/watchdogs "$src"/session \
+        "$src"/security "$src"/units \
         "$pkgdir/usr/lib/nexora/"
-  cp -a "$srcdir"/../units "$srcdir"/../docs "$pkgdir/usr/lib/nexora/"
-  cp -a "$srcdir"/../README.md "$srcdir"/../Makefile "$pkgdir/usr/share/doc/nexoraos/"
-  find "$pkgdir/usr/lib/nexora" -maxdepth 2 -type f -name 'nexora-*' -exec chmod +x {} +
-  # CLI al PATH: /usr/bin/nexora-<herramienta> -> /usr/lib/nexora/<dir>/...
-  local d name bin
-  for d in "$pkgdir"/usr/lib/nexora/*/; do
-    name=$(basename "$d")
-    for bin in "$d"nexora-*; do
-      [[ -f $bin && -x $bin ]] || continue
-      ln -s "/usr/lib/nexora/$name/$(basename "$bin")" "$pkgdir/usr/bin/$(basename "$bin")"
-    done
+  cp -a "$src"/docs "$pkgdir/usr/lib/nexora/"
+  cp -a "$src"/README.md "$src"/Makefile "$pkgdir/usr/share/doc/nexoraos/"
+  find "$pkgdir/usr/lib/nexora" -type d -name __pycache__ -prune -exec rm -rf {} +
+  find "$pkgdir/usr/lib/nexora" -type f -name '*.pyc' -delete
+  find "$pkgdir/usr/lib/nexora" -type f -name 'nexora-*' ! -path '*/units/*' -exec chmod +x {} +
+  find "$pkgdir/usr/lib/nexora" -type f -name 'nexora-*' ! -path '*/units/*' -print | while IFS= read -r bin; do
+    rel=${bin#"$pkgdir/usr/lib/nexora/"}
+    ln -sfn "/usr/lib/nexora/$rel" "$pkgdir/usr/bin/$(basename "$bin")"
   done
-  install -m 644 "$srcdir"/../units/*.service "$srcdir"/../units/*.timer \
-                 "$srcdir"/../sentinel/units/*.service "$srcdir"/../core/units/*.service \
-                 "$srcdir"/../ramopt/units/*.service "$srcdir"/../ramopt/units/*.timer \
-                 "$srcdir"/../tor/units/*.service \
-                 "$srcdir"/../nke/units/*.service \
-                 "$srcdir"/../watchdogs/units/*.service "$srcdir"/../watchdogs/units/*.timer \
-                 "$srcdir"/../security/units/*.service \
-                 "$pkgdir/usr/lib/systemd/system/"
+  find "$pkgdir/usr/lib/nexora" -type f \( -name '*.service' -o -name '*.timer' \) \
+    -exec install -m 644 -t "$pkgdir/usr/lib/systemd/system" {} +
 }

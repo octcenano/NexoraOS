@@ -14,7 +14,7 @@ REPO=$(cd "$ROOT/.." && pwd)
 PROFILE="$ROOT/archiso/nexoraos"
 REL=${NEXORA_RELENG_DIR:-/usr/share/archiso/configs/releng}
 MODE=${1:-all}
-DESKTOP_BIN="$REPO/desktop-rs/bin"
+DESKTOP_BIN="$ROOT/desktop-rs/bin"
 
 case "$MODE" in
   all|assemble|iso) ;;
@@ -120,11 +120,13 @@ CONF
   # Enlaces de CLI y permisos.
   chmod +x "$PROFILE/airootfs/usr/local/bin/nexora-installer"
   chmod +x "$DESKTOP_BIN"/nexora-* 2>/dev/null || true
-  find "$TOOLS" -maxdepth 2 -type f -name 'nexora-*' -exec chmod +x {} +
-  for b in "$TOOLS"/*/nexora-*; do
-    [[ -e $b ]] || continue
-    ln -sf "$b" "$PROFILE/airootfs/usr/local/bin/$(basename "$b")"
-  done
+  find "$TOOLS" -type d -name __pycache__ -prune -exec rm -rf {} +
+  find "$TOOLS" -type f -name '*.pyc' -delete
+  find "$TOOLS" -type f -name 'nexora-*' ! -path '*/units/*' -exec chmod +x {} +
+  while IFS= read -r -d '' b; do
+    rel=${b#"$TOOLS"/}
+    ln -sfn "/usr/lib/nexora/tools/$rel" "$PROFILE/airootfs/usr/local/bin/$(basename "$b")"
+  done < <(find "$TOOLS" -type f -name 'nexora-*' ! -path '*/units/*' -print0)
   bash -n "$PROFILE/profiledef.sh" || fail "profiledef.sh invalido"
   bash -n "$PROFILE/airootfs/usr/local/bin/nexora-installer" || fail "nexora-installer invalido"
   echo "perfil ensamblado en $PROFILE (version $VERSION)"

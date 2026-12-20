@@ -18,8 +18,8 @@ AUDIT = Path.home() / ".local/share/nexora/guardian/audit.jsonl"
 LLM_HOOK = "http://127.0.0.1:8080/v1/chat/completions"
 
 # Lista cerrada de herramientas; ninguna ejecuta shell.
-SAFE_UNIT = re.compile(r"^[A-Za-z0-9@._\\-]{1,80}$")
-SAFE_PATTERN = re.compile(r"^[A-Za-z0-9@+._:<>\\[\\]\\-]{1,120}$")
+SAFE_UNIT = re.compile(r"^[A-Za-z0-9@._\-]{1,80}$")
+SAFE_PATTERN = re.compile(r"^[A-Za-z0-9@+._:<>\[\]\-]{1,120}$")
 MAX_OUTPUT = 4000
 
 

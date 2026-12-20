@@ -19,7 +19,7 @@ case "$cmd" in
   status)
     echo "ranura activa:  @root-$(state_get active)"
     echo "ranura previa:  ${2:-$(state_get previous)}"
-    jq -r '"arranques en ranura actual: \\(.boot_count)"' "$STATE"
+    jq -r '"arranques en ranura actual: \(.boot_count)"' "$STATE"
     ;;
   update)
     # Solo se puede actualizar desde una ranura conocida y con el arbol btrfs
@@ -29,7 +29,7 @@ case "$cmd" in
     other=b
     if [[ $active == b ]]; then other=a; fi
     rootdev=$(findmnt -no SOURCE / 2>/dev/null || true)
-    rootdev=${rootdev%%\\[*}
+    rootdev=${rootdev%%\[*}
     top=/run/nexora-ab
     mkdir -p "$top" 2>/dev/null || true
     cleanup_ab() { umount "$top" 2>/dev/null || true; rmdir "$top" 2>/dev/null || true; }
@@ -77,7 +77,7 @@ case "$cmd" in
     # Ejecutado por nexora-core.service en cada arranque y manualmente.
     # Concilia la ranura activa con la ranura realmente arrancada
     # (rootflags=subvol=@root-<a|b> en /proc/cmdline).
-    booted=$(sed -n 's/.*rootflags=subvol=@root-\\([ab]\\).*/\\1/p' /proc/cmdline 2>/dev/null || true)
+    booted=$(sed -n 's/.*rootflags=subvol=@root-\([ab]\).*/\1/p' /proc/cmdline 2>/dev/null || true)
     pending=$(state_get pending)
     boots=$(jq -r '.boot_count // 0' "$STATE" 2>/dev/null || echo 0)
     case $boots in ''|*[!0-9]*) boots=0;; esac

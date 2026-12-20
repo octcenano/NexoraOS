@@ -112,7 +112,7 @@ echo "[install-test] fase 2/3: primer arranque del sistema instalado"
 
 echo "[install-test] fase 3/3: verificacion"
 fail=0
-  printf 'n=$(systemctl --failed --no-legend | wc -l); echo FIRSTBOOT-FAILED-$n\n'
+failed_n=$(grep -oE 'FIRSTBOOT-FAILED-[0-9]+' "$BOOTLOG" | head -1 | cut -d- -f3)
 if [[ -z $failed_n ]]; then
   echo "  FALLO: sin login en el sistema instalado"; fail=1
 elif (( failed_n != 0 )); then

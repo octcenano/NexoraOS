@@ -12,18 +12,32 @@ INCIDENTS="$STATE_DIR/incidents.jsonl"
 [[ -f $STATE ]] || echo '{}' > "$STATE"
 
 UNITS="nexora-nke.service nexora-sentinel.service nexora-tor.service nexora-ramopt.service nexora-guardian-core.service nexora-failguard.service"
+MAX_FAILS=${WATCHDOG_MAX_FAILS:-5}
 
 unit_present() {
   [[ -e "/etc/systemd/system/$1" || -e "/usr/lib/systemd/system/$1" ]]
 }
 
-check_unit() { # check_unit <unit> -> 0 si activa o no instalada
+unit_enabled() {
+  command -v systemctl >/dev/null 2>&1 || return 0
+  systemctl is-enabled --quiet "$1" 2>/dev/null
+}
+
+check_unit() { # check_unit <unit> -> 0 si activa
+  command -v systemctl >/dev/null 2>&1 || return 0
+  systemctl is-active --quiet "$1" 2>/dev/null
+}
+
+record() { # record <unit> <clave-json>...
+  echo "{"ts":$(date +%s),"unit":"$1",${2:-""}}" >> "$INCIDENTS"
+}
+
+reset_fails() {
   local u=$1
-  if ! unit_present "$u"; then return 0; fi
-  if command -v systemctl >/dev/null 2>&1; then
-    systemctl is-active --quiet "$u" && return 0 || return 1
+  if [[ $(jq -r --arg u "$u" '.[$u].fails // 0' "$STATE") != 0 ]]; then
+    local t="$STATE_DIR/tmp.$$"
+    jq --arg u "$u" '.[$u].fails = 0' "$STATE" > "$t" && mv "$t" "$STATE"
   fi
-  return 0
 }
 
 recover() {
@@ -32,23 +46,31 @@ recover() {
   fails=$(( fails + 1 ))
   local t="$STATE_DIR/tmp.$$"
   jq --arg u "$u" --argjson f "$fails" '.[$u].fails = $f' "$STATE" > "$t" && mv "$t" "$STATE"
-  echo "{\"ts\":$(date +%s),\"unit\":\"$u\",\"fails\":$fails}" >> "$INCIDENTS"
+  record "$u" "\"fails\":$fails"
+  # circuito de seguridad: tras MAX_FAILS reinicios consecutivos se deja de
+  # reintentar y el incidente queda registrado para revision humana.
+  if (( fails > MAX_FAILS )); then
+    record "$u" "\"action\":\"circuit_open\",\"fails\":$fails"
+    return 0
+  fi
   if command -v systemctl >/dev/null 2>&1; then
     systemctl restart "$u" 2>/dev/null || true
   fi
-  # tras 3 fallos consecutivos sin systemctl disponible: incidente critico ya registrado
 }
 
 once() {
   local u
   for u in $UNITS; do
+    if ! unit_present "$u"; then continue; fi
     if check_unit "$u"; then
-      if [[ $(jq -r --arg u "$u" '.[$u].fails // 0' "$STATE") != 0 ]]; then
-        local t="$STATE_DIR/tmp.$$"
-        jq --arg u "$u" '.[$u].fails = 0' "$STATE" > "$t" && mv "$t" "$STATE"
-      fi
-    else
+      reset_fails "$u"
+    elif unit_enabled "$u"; then
+      # solo se reinician unidades habilitadas: parte del estado deseado
       recover "$u"
+    else
+      # NX-WD-01: unidad instalada pero no habilitada. Puede ser opcional o
+      # detenida a proposito: NO se reinicia; solo se registra.
+      record "$u" "\"action\":\"skip_not_enabled\""
     fi
   done
   return 0
@@ -58,7 +80,14 @@ status() {
   local u
   echo "watchdog - supervision de daemons"
   for u in $UNITS; do
-    if check_unit "$u"; then printf '  %-28s OK\n' "$u"; else printf '  %-28s FALLO (fallos: %s)\n' "$u" "$(jq -r --arg u "$u" '.[$u].fails // 0' "$STATE")"; fi
+    if ! unit_present "$u"; then printf '  %-28s no instalada\\n' "$u"; continue; fi
+    if check_unit "$u"; then
+      printf '  %-28s OK\\n' "$u"
+    elif unit_enabled "$u"; then
+      printf '  %-28s FALLO (fallos: %s)\\n' "$u" "$(jq -r --arg u "$u" '.[$u].fails // 0' "$STATE")"
+    else
+      printf '  %-28s detenida (no habilitada; el watchdog no la reinicia)\\n' "$u"
+    fi
   done
   [[ -f $INCIDENTS ]] && tail -3 "$INCIDENTS" | sed 's/^/  /' || true
   return 0

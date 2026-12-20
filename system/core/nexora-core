@@ -11,13 +11,15 @@ STATE="$STATE_DIR/state.json"
 
 state_get() { jq -r ".$1 // empty" "$STATE"; }
 state_set() { local tmp; tmp=$(mktemp "$STATE_DIR/tmp.XXXXXX"); jq ".$1 = \$v" --arg v "$2" "$STATE" > "$tmp" && mv "$tmp" "$STATE"; }
+# setters por tipo (NX-CORE-04): los numeros no se convierten en texto
+state_setn() { local tmp; tmp=$(mktemp "$STATE_DIR/tmp.XXXXXX"); jq ".$1 = $2" "$STATE" > "$tmp" && mv "$tmp" "$STATE"; }
 
 cmd=${1:-status}
 case "$cmd" in
   status)
     echo "ranura activa:  @root-$(state_get active)"
     echo "ranura previa:  ${2:-$(state_get previous)}"
-    jq -r '"arranques en ranura actual: \(.boot_count)"' "$STATE"
+    jq -r '"arranques en ranura actual: \\(.boot_count)"' "$STATE"
     ;;
   update)
     # Solo se puede actualizar desde una ranura conocida y con el arbol btrfs
@@ -27,50 +29,72 @@ case "$cmd" in
     other=b
     if [[ $active == b ]]; then other=a; fi
     rootdev=$(findmnt -no SOURCE / 2>/dev/null || true)
-    rootdev=${rootdev%%\[*}
+    rootdev=${rootdev%%\\[*}
     top=/run/nexora-ab
     mkdir -p "$top" 2>/dev/null || true
-    updated=0
-    if [[ -n $rootdev && -b $rootdev ]] && mount -o subvolid=5 "$rootdev" "$top" 2>/dev/null; then
-      echo "[core] creando snapshot de @root-$active a @root-$other"
-      btrfs subvolume snapshot "$top/@root-$active" "$top/@root-$other"
-      if [[ -x $top/@root-$other/usr/bin/pacman ]]; then
-        arch-chroot "$top/@root-$other" pacman -Syu --noconfirm
-      else
-        echo "[core] aviso: la ranura @root-$other no tiene pacman; actualizando el sistema en ejecucion"
-        pacman -Syu --noconfirm
-      fi
-      umount "$top"
-      updated=1
-    else
-      echo "[core] aviso: sin btrfs A/B accesible (¿sistema instalado por nexora-installer?); actualizando el sistema en ejecucion"
-      pacman -Syu --noconfirm
+    cleanup_ab() { umount "$top" 2>/dev/null || true; rmdir "$top" 2>/dev/null || true; }
+    trap cleanup_ab EXIT
+    # NX-CORE-05: sin A/B disponible se aborta; nunca actualizar in-place
+    # presentandolo como actualizacion A/B.
+    if [[ -z $rootdev || ! -b $rootdev ]]; then
+      echo "[core] ERROR: sin btrfs A/B accesible (sistema no instalado por nexora-installer?)" >&2
+      echo "[core] la actualizacion A/B requiere las dos ranuras; no se toca el sistema en ejecucion." >&2
+      exit 1
     fi
+    if ! mount -o subvolid=5 "$rootdev" "$top" 2>/dev/null; then
+      echo "[core] ERROR: no se pudo montar el top-level btrfs de $rootdev" >&2
+      exit 1
+    fi
+    [[ -d $top/@root-$active ]] || { echo "[core] ERROR: falta la ranura activa @root-$active" >&2; exit 1; }
+    # NX-CORE-01: la ranura destino puede existir (snapshot inicial del
+    # instalador o actualizacion anterior). Se sustituye de forma transaccional
+    # solo despues de validar que la ranura activa esta intacta.
+    if [[ -d $top/@root-$other ]]; then
+      echo "[core] la ranura @root-$other ya existe; se recrea desde @root-$active"
+      btrfs subvolume delete "$top/@root-$other"
+    fi
+    btrfs subvolume snapshot "$top/@root-$active" "$top/@root-$other"
+    if [[ ! -x $top/@root-$other/usr/bin/pacman ]]; then
+      echo "[core] ERROR: la ranura destino no tiene pacman; abortando (no se actualiza el sistema en ejecucion)" >&2
+      exit 1
+    fi
+    arch-chroot "$top/@root-$other" pacman -Syu --noconfirm
+    # NX-CORE-06: el marcador pending debe viajar dentro de la ranura que va a
+    # arrancar, porque el estado es local a cada slot.
+    if command -v jq >/dev/null 2>&1; then
+      dest_state="$top/@root-$other/var/lib/nexora/core/state.json"
+      mkdir -p "$(dirname "$dest_state")"
+      jq --arg prev "$active" --arg pend "$other" '.previous = $prev | .pending = $pend' "$STATE" > "$dest_state"
+    fi
+    umount "$top"
     rmdir "$top" 2>/dev/null || true
-    if [[ $updated == 1 ]]; then
-      state_set previous "$active"
-      state_set pending "$other"
-      echo "[core] actualizacion lista en @root-$other. Arranque con la entrada GRUB 'NexoraOS (respaldo @root-$other)' para activarla."
-    fi
+    trap - EXIT
+    state_set previous "$active"
+    state_set pending "$other"
+    echo "[core] actualizacion lista en @root-$other. Arranque con la entrada GRUB 'NexoraOS (respaldo @root-$other)' para activarla."
     ;;
   activate)
     # Ejecutado por nexora-core.service en cada arranque y manualmente.
     # Concilia la ranura activa con la ranura realmente arrancada
     # (rootflags=subvol=@root-<a|b> en /proc/cmdline).
-    booted=$(sed -n 's/.*rootflags=subvol=@root-\([ab]\).*/\1/p' /proc/cmdline 2>/dev/null || true)
+    booted=$(sed -n 's/.*rootflags=subvol=@root-\\([ab]\\).*/\\1/p' /proc/cmdline 2>/dev/null || true)
     pending=$(state_get pending)
+    boots=$(jq -r '.boot_count // 0' "$STATE" 2>/dev/null || echo 0)
+    case $boots in ''|*[!0-9]*) boots=0;; esac
     if [[ -n $pending ]]; then
       if [[ -n $booted && $booted == "$pending" ]]; then
         state_set previous "$(state_get active)"
         state_set active "$pending"
         state_set pending ""
-        state_set boot_count 1
+        state_setn boot_count 1
         echo "[core] @root-$pending activada (arranque confirmado)."
       else
+        state_setn boot_count $(( boots + 1 ))
         echo "[core] actualizacion pendiente en @root-$pending: arranque con la entrada GRUB 'NexoraOS (respaldo @root-$pending)' para activarla."
       fi
       exit 0
     fi
+    state_setn boot_count $(( boots + 1 ))
     if [[ -n $booted && $booted != "$(state_get active)" ]]; then
       state_set active "$booted"
       echo "[core] ranura activa reconciliada con el arranque: @root-$booted"
@@ -80,8 +104,23 @@ case "$cmd" in
     ;;
   rollback)
     prev=$(state_get previous); [[ -n $prev ]] || { echo "no hay ranura previa"; exit 1; }
+    # NX-CORE-03: el rollback debe gobernar el arranque, no solo el JSON.
+    cfg=/boot/grub/grub.cfg
+    entry=""
+    if [[ -f $cfg ]]; then
+      entry=$(grep -oE "menuentry '?[^']*@root-$prev[^']*'?" "$cfg" 2>/dev/null | head -1 | sed "s/^menuentry '//; s/'$//")
+    fi
+    if [[ -z $entry ]] || ! command -v grub-set-default >/dev/null 2>&1; then
+      echo "[core] ERROR: no se encontro la entrada GRUB de @root-$prev; rollback no aplicado" >&2
+      exit 1
+    fi
+    grub-set-default "$entry"
+    if ! grub-editenv /boot/grub/grubenv list 2>/dev/null | grep -q "saved_entry=$entry"; then
+      echo "[core] ERROR: no se pudo persistir saved_entry en grubenv; rollback no aplicado" >&2
+      exit 1
+    fi
     state_set active "$prev"; state_set previous ""
-    echo "[core] rollback a @root-$prev. Reinicie."
+    echo "[core] rollback a @root-$prev programado (entrada GRUB '$entry' como predeterminada). Reinicie."
     ;;
   *) echo "uso: nexora-core {status|update|activate|rollback}"; exit 2;;
 esac

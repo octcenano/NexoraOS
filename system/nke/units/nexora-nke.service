@@ -5,7 +5,9 @@ After=multi-user.target
 [Service]
 Type=simple
 ExecStart=/usr/lib/nexora/nke/nexora-nke run
-WatchdogSec=120
+# Sin WatchdogSec (NX-WD-05): el daemon es un bucle bash sin sd_notify, asi que
+# no puede responder al watchdog de systemd. La supervision la hace
+# nexora-watchdog con health checks externos.
 Restart=on-failure
 RestartSec=10
 MemoryHigh=48M

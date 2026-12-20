@@ -1,35 +1,65 @@
 #!/usr/bin/env python3
-"""nexora-guardian: copiloto local (LLM en el dispositivo) con herramientas MCP
-y confirmacion humana antes de ejecutar. Punto de enganche LLM_HOOK para
-llama.cpp / servidor local."""
+"""nexora-guardian: copiloto local (LLM en el dispositivo) con registro cerrado
+de herramientas. Punto de enganche LLM_HOOK para llama.cpp / servidor local.
+
+Seguridad (NX-GRD-01): este CLI NO ejecuta comandos de shell arbitrarios. La
+unica superficie son herramientas tipadas con argumentos validados y auditadas.
+La ejecucion generica de comandos no es una herramienta: no se anade aqui ni
+tras confirmacion humana, porque una pregunta si/no no convierte una cadena
+arbitraria en una operacion segura."""
 import json
-import shlex
+import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 AUDIT = Path.home() / ".local/share/nexora/guardian/audit.jsonl"
-FORBIDDEN_PREFIXES = ("rm -rf /", "mkfs", "dd if=", ":(){", "shutdown", "reboot -f")
 LLM_HOOK = "http://127.0.0.1:8080/v1/chat/completions"
+
+# Lista cerrada de herramientas; ninguna ejecuta shell.
+SAFE_UNIT = re.compile(r"^[A-Za-z0-9@._\-]{1,80}$")
+SAFE_PATTERN = re.compile(r"^[A-Za-z0-9@+._:<>\[\]\-]{1,120}$")
+MAX_OUTPUT = 4000
 
 
 def audit(tool, args, result):
     AUDIT.parent.mkdir(parents=True, exist_ok=True)
     with AUDIT.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps({"ts": time.time(), "tool": tool, "args": args,
-                             "result": result[:500]}) + "\n")
+                             "result": str(result)[:500]}) + "\n")
+
+
+def _run(cmd, limit=MAX_OUTPUT):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
+        return {"error": "herramienta no disponible: %s" % exc.__class__.__name__}
+    out = (r.stdout or r.stderr or "").strip()
+    return out[:limit]
 
 
 def tool_query_packages(pattern):
-    r = subprocess.run(["pacman", "-Ss", pattern], capture_output=True, text=True)
-    return r.stdout[:2000]
+    if not SAFE_PATTERN.match(pattern or ""):
+        return {"error": "patron invalido"}
+    return _run(["pacman", "-Ss", pattern])
 
 
 def tool_read_journal(unit, lines=50):
-    r = subprocess.run(["journalctl", "-u", unit, "-n", str(lines), "--no-pager"],
-                       capture_output=True, text=True)
-    return r.stdout[:3000]
+    if not SAFE_UNIT.match(unit or ""):
+        return {"error": "nombre de unidad invalido"}
+    try:
+        n = int(lines)
+    except (TypeError, ValueError):
+        n = 50
+    n = max(1, min(n, 500))
+    return _run(["journalctl", "-u", unit, "-n", str(n), "--no-pager"])
+
+
+def tool_service_status(unit):
+    if not SAFE_UNIT.match(unit or ""):
+        return {"error": "nombre de unidad invalido"}
+    return _run(["systemctl", "status", unit, "--no-pager", "-n", "10"])
 
 
 def tool_explain_error(text):
@@ -40,44 +70,40 @@ def tool_explain_error(text):
         "permission denied": "Faltan permisos; considere sudo o capacidades especificas.",
     }
     for key, advice in known.items():
-        if key in text.lower():
+        if key in (text or "").lower():
             return advice
     return "Error no catalogado. Revise journalctl -p err -b"
 
 
-def tool_propose_command(cmd):
-    for bad in FORBIDDEN_PREFIXES:
-        if cmd.startswith(bad):
-            return {"blocked": True, "reason": "comando prohibido por politica"}
-    return {"blocked": False, "confirm": "Ejecutar: %s [s/N]" % cmd}
+TOOLS = {
+    "query_packages": (tool_query_packages, "patron de paquete"),
+    "read_journal": (tool_read_journal, "unidad systemd [lineas]"),
+    "service_status": (tool_service_status, "unidad systemd"),
+    "explain_error": (tool_explain_error, "texto del error"),
+}
 
 
 def main():
-    tools = {
-        "query_packages": tool_query_packages,
-        "read_journal": tool_read_journal,
-        "explain_error": tool_explain_error,
-        "propose_command": tool_propose_command,
-    }
-    if len(sys.argv) >= 3:
-        name, arg = sys.argv[1], " ".join(sys.argv[2:])
-    else:
-        print("uso: nexora-guardian <herramienta> <argumento>")
-        print("herramientas: " + ", ".join(tools))
+    if len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help"):
+        print("uso: nexora-guardian <herramienta> <argumento...>")
+        for name, (_, doc) in sorted(TOOLS.items()):
+            print("  %-16s %s" % (name, doc))
+        return 0
+    if len(sys.argv) < 3:
+        print("uso: nexora-guardian <herramienta> <argumento...>")
+        print("herramientas: " + ", ".join(sorted(TOOLS)))
         return 2
-    if name not in tools:
-        print("herramienta desconocida: %s" % name, file=sys.stderr)
+    name, arg = sys.argv[1], sys.argv[2:]
+    if name not in TOOLS:
+        print("herramienta desconocida: %s (lista cerrada; vease --help)" % name, file=sys.stderr)
         return 2
-    result = tools[name](arg)
-    if isinstance(result, dict) and result.get("confirm"):
-        answer = input(result["confirm"]).strip().lower()
-        if answer == "s":
-            subprocess.run(shlex.split(arg))
-            result = {"executed": True}
-        else:
-            result = {"executed": False}
-    audit(name, arg, str(result))
-    print(result if isinstance(result, str) else json.dumps(result, indent=1))
+    func = TOOLS[name][0]
+    try:
+        result = func(*arg[:3])
+    except TypeError:
+        result = {"error": "argumentos incorrectos para %s" % name}
+    audit(name, arg, result)
+    print(result if isinstance(result, str) else json.dumps(result, indent=1, ensure_ascii=False))
     return 0
 
 

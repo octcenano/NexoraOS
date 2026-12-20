@@ -7,6 +7,10 @@
 # Uso: ./scripts/test-install-qemu.sh <iso> [disco_GB] [bios|uefi]
 #
 # Requiere: qemu-system-x86_64 (TCG; sin KVM es lento, cuente con 20-40 min).
+# NX-QA-01: cada comprobacion emite un resultado con codigo y la verificacion
+# final exige valores concretos; las marcas sin comprobacion no cuentan.
+# NX-QA-02: la RAM se lee con 'free -m' (linea Mem:) y se valida contra un
+# presupuesto configurable (RAM_BUDGET_MB, 600 por defecto).
 set -euo pipefail
 
 ISO=${1:?uso: test-install-qemu.sh <iso> [disco_GB] [bios|uefi]}
@@ -14,6 +18,7 @@ DISK_GB=${2:-8}
 MODE=${3:-bios}
 USER_NX=nexora
 PASS_NX=nexora123
+RAM_BUDGET_MB=${RAM_BUDGET_MB:-600}
 
 command -v qemu-system-x86_64 >/dev/null || { echo "falta qemu-system-x86_64" >&2; exit 1; }
 [[ -f $ISO ]] || { echo "ISO no encontrada: $ISO" >&2; exit 1; }
@@ -57,18 +62,25 @@ echo "[install-test] fase 1/3: instalacion desatendida (--auto --yes)"
   # peligroso: reejecutaria el particionado).
   printf '\n'
   sleep 120
-  printf 'nexora-installer --auto /dev/vda --yes --user %s --password %s --profile office\n' "$USER_NX" "$PASS_NX"
+  # NX-INST-01: la contrasena va por fichero temporal 600, no por argv.
+  # (credencial sintetica de prueba; el log serial es del entorno de test)
+  printf 'umask 077; printf "%%s\\n" "%s" > /run/inst-pass && nexora-installer --auto /dev/vda --yes --user %s --password-file /run/inst-pass --profile office; rc=$?; rm -f /run/inst-pass; echo INSTALL-RC-$rc\n' "$PASS_NX" "$USER_NX"
   sleep 1800
-  printf 'systemctl --failed --no-legend; echo INSTALL-MARK-$?\n'
+  printf 'systemctl --failed --no-legend | wc -l; echo INSTALL-FAILED-MARK\n'
   sleep 5
   printf 'poweroff\n'
   sleep 30
 } | timeout 2100 qemu-system-x86_64 "${QEMU_ARGS[@]}" \
-    -drive file="$ISO",media=cdrom,readonly=on \
+    -drive "file=$ISO,media=cdrom,readonly=on" \
     -serial stdio 2>&1 | tee "$LOG" || true
 
 if ! grep -q "Instalacion de NexoraOS completada" "$LOG"; then
   echo "[install-test] FALLO: el instalador no termino (ver $LOG)." >&2
+  exit 1
+fi
+install_rc=$(grep -oE 'INSTALL-RC-[0-9]+' "$LOG" | head -1 | cut -d- -f3)
+if [[ ${install_rc:-1} != 0 ]]; then
+  echo "[install-test] FALLO: el instalador termino con codigo ${install_rc:-desconocido} (ver $LOG)." >&2
   exit 1
 fi
 echo "[install-test] instalador completado."
@@ -81,15 +93,17 @@ echo "[install-test] fase 2/3: primer arranque del sistema instalado"
   sleep 15
   printf '%s\n' "$PASS_NX"
   sleep 30
-  printf 'systemctl --failed --no-legend | wc -l; echo FIRSTBOOT-MARK\n'
+  # unidades fallidas: el numero forma parte del resultado (NX-QA-01)
+  printf 'n=$(systemctl --failed --no-legend | wc -l); echo FIRSTBOOT-FAILED-$n\n'
   sleep 10
-  printf 'nexora health 2>&1 | head -5; echo HEALTH-MARK\n'
+  printf 'nexora health >/dev/null 2>&1; echo HEALTH-RC-$?\n'
   sleep 10
-  printf 'free -m | head -2; echo RAM-MARK\n'
+  # NX-QA-02: 'free -m' produce 'Mem:'; se extrae la columna de uso
+  printf 'u=$(free -m | grep Mem: | tr -s " " | cut -d " " -f3); echo RAM-USED-$u\n'
   sleep 10
   printf 'ping -c1 -W5 geo.mirror.pkgbuild.com >/dev/null && echo NET-OK || echo NET-FAIL\n'
   sleep 10
-  printf 'sudo -S pacman -Sy --noconfirm <<< "%s" >/dev/null && echo PKG-OK || echo PKG-FAIL\n' "$PASS_NX"
+  printf 'echo "%s" | sudo -S pacman -Sy --noconfirm >/dev/null 2>&1 && echo PKG-OK || echo PKG-FAIL\n' "$PASS_NX"
   sleep 60
   printf 'poweroff\n'
   sleep 30
@@ -98,12 +112,24 @@ echo "[install-test] fase 2/3: primer arranque del sistema instalado"
 
 echo "[install-test] fase 3/3: verificacion"
 fail=0
-grep -q FIRSTBOOT-MARK "$BOOTLOG" || { echo "  FALLO: sin login en el sistema instalado"; fail=1; }
-grep -q HEALTH-MARK "$BOOTLOG" || { echo "  FALLO: nexora health no respondio"; fail=1; }
+failed_n=$(grep -oE 'FIRSTBOOT-FAILED-[0-9]+' "$BOOTLOG" | head -1 | cut -d- -f3)
+if [[ -z $failed_n ]]; then
+  echo "  FALLO: sin login en el sistema instalado"; fail=1
+elif (( failed_n != 0 )); then
+  echo "  FALLO: $failed_n unidades systemd fallidas en el primer arranque"; fail=1
+fi
+grep -q 'HEALTH-RC-0' "$BOOTLOG" || { echo "  FALLO: nexora health devolvio error o no respondio"; fail=1; }
+ram_used=$(grep -oE 'RAM-USED-[0-9]+' "$BOOTLOG" | head -1 | cut -d- -f3)
+if [[ -z $ram_used ]]; then
+  echo "  FALLO: no se pudo medir la RAM en reposo"; fail=1
+elif (( ram_used > RAM_BUDGET_MB )); then
+  echo "  FALLO: RAM en reposo ${ram_used} MB supera el presupuesto de ${RAM_BUDGET_MB} MB"; fail=1
+else
+  echo "  RAM en reposo: ${ram_used} MB (presupuesto ${RAM_BUDGET_MB} MB)"
+fi
 grep -q NET-OK "$BOOTLOG" || { echo "  FALLO: sin conectividad de red"; fail=1; }
 grep -q PKG-OK "$BOOTLOG" || { echo "  FALLO: pacman/gestion de paquetes"; fail=1; }
-grep -E 'Mem :' "$BOOTLOG" | head -1 || true
 if (( fail == 0 )); then
-  echo "[install-test] OK: instalacion, primer arranque, red, paquetes y CLI verificados."
+  echo "[install-test] OK: instalacion, primer arranque, unidades, health, RAM, red y paquetes verificados."
 fi
 exit $fail

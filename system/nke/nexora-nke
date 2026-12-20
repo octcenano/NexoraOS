@@ -33,6 +33,12 @@ perf_cli() {
   else echo ""; fi
 }
 
+stealth_cli() {
+  if [[ -x "$LIBDIR/tor/nexora-stealth" ]]; then echo "$LIBDIR/tor/nexora-stealth";
+  elif [[ -x /usr/lib/nexora/tor/nexora-stealth ]]; then echo /usr/lib/nexora/tor/nexora-stealth;
+  else echo ""; fi
+}
+
 metrics() {
   LOAD1=$(awk '{print $1}' /proc/loadavg 2>/dev/null) || LOAD1=0
   [[ -n ${LOAD1:-} ]] || LOAD1=0
@@ -51,30 +57,49 @@ metrics() {
 apply_profile() { # apply_profile <perfil> <motivo>  (decision adaptativa)
   local p=$1 reason=$2
   if [[ "$p" == "$(jget profile)" ]]; then return 0; fi
-  # recuperar el rendimiento previo si la optimizacion empeora (ver recovery)
+  # NX-NKE-01: transaccion. Primero se aplica; solo si tiene exito se registra
+  # el cambio de perfil. Un fallo conserva el perfil anterior y deja constancia.
+  local perf; perf=$(perf_cli)
+  local profile_state="applied"
+  if [[ -n $perf ]]; then
+    local out rc=0
+    out=$("$perf" "$p" 2>&1) || rc=$?
+    if (( rc != 0 )); then
+      decide_log "error_perfil" "fallo al aplicar $p; se conserva $(jget profile)"
+      return 1
+    fi
+    if [[ $out == *not_implemented* ]]; then
+      # el perfil existe pero no tiene tuning asociado todavia: se registra
+      # como declarado, nunca como aplicado (NX-NKE-02)
+      profile_state="declared"
+    fi
+  fi
   local t="$STATE_DIR/tmp.$$"
   jq '.last_switch = {profile: .profile, load1: .load1, cycles: 0}' "$STATE" > "$t" && mv "$t" "$STATE"
   jset_s profile "$p"
-  jset_n switches "$(($(jget switches) + 1))"
-  local perf; perf=$(perf_cli)
-  if [[ -n $perf ]]; then "$perf" "$p" >/dev/null 2>&1 || true; fi
-  decide_log "cambio_perfil" "$p ($reason)"
-  log_silent "perfil -> $p ($reason)"
+  jset_s profile_state "$profile_state"
+  jset_n switches "$(( $(jget switches) + 1 ))"
+  decide_log "cambio_perfil" "$p ($reason) [$profile_state]"
 }
 
 log_silent() { :; }  # el bucle no ensucia la salida; estado y decisiones en ficheros
 
 recovery_check() {
+  # NX-NKE-05: solo tiene sentido revertir perfiles realmente aplicados; los
+  # declarados (sin tuning) no pueden degradar el rendimiento.
+  [[ $(jget profile_state) == applied ]] || return 0
   local last_load cycles prev
   last_load=$(jq -r '.last_switch.load1 // 0' "$STATE")
   cycles=$(jq -r '.last_switch.cycles // 0' "$STATE")
   if [[ $(jq 'has("last_switch")' "$STATE") == true ]]; then
     jset_n last_switch.cycles $(( cycles + 1 ))
-    # si tras 3 ciclos la carga crecio mas del 50%, revertir
-    if [[ $(jq -r '.last_switch.cycles' "$STATE") -ge 3 ]] && awk -v a="$LOAD1" -v b="$last_load" 'BEGIN{exit !(a > b*1.5)}'; then
+    # si tras 3 ciclos la carga crecio mas del 50% con un margen absoluto
+    # minimo, revertir (evita atribuir al perfil la carga de un arranque de
+    # aplicacion o de I/O; el load average no es causal)
+    if [[ $(jq -r '.last_switch.cycles' "$STATE") -ge 3 ]] && awk -v a="$LOAD1" -v b="$last_load" 'BEGIN{exit !(a > b*1.5 && a > b + 0.5)}'; then
       prev=$(jq -r '.last_switch.profile' "$STATE")
       decide_log "recuperacion" "revertir a $prev tras empeorar la carga"
-      jset_n incidents "$(($(jget incidents) + 1))"
+      jset_n incidents "$(( $(jget incidents) + 1 ))"
       local t="$STATE_DIR/tmp.$$"
       jq 'del(.last_switch)' "$STATE" > "$t" && mv "$t" "$STATE"
       jset_s profile "$prev"
@@ -89,23 +114,30 @@ decide() {
   jset_n mem_avail_mb "$MEM_AVAIL"
   jset_n temp "$TEMP"
 
-  # 1. memoria al limite: liberar caches
+  # 1. memoria al limite: liberar caches con enfriamiento (NX-RAM-02): repetir
+  # drop_caches cada ciclo degrada el rendimiento justo bajo presion.
   if [[ $MEM_AVAIL -ge 0 ]] && [[ $MEM_AVAIL -lt 200 ]]; then
-    if [[ -x "$LIBDIR/ramopt/nexora-ramopt" ]]; then
-      "$LIBDIR/ramopt/nexora-ramopt" trim >/dev/null 2>&1 || true
-      decide_log "memoria" "trim con ${MEM_AVAIL} MB disponibles"
+    local now last_trim
+    now=$(date +%s)
+    last_trim=$(jq -r '.last_trim // 0' "$STATE" 2>/dev/null || echo 0)
+    if (( now - last_trim >= 600 )); then
+      if [[ -x "$LIBDIR/ramopt/nexora-ramopt" ]]; then
+        "$LIBDIR/ramopt/nexora-ramopt" trim >/dev/null 2>&1 || true
+        jset_n last_trim "$now"
+        decide_log "memoria" "trim con ${MEM_AVAIL} MB disponibles"
+      fi
     fi
   fi
   # 2. temperatura critica: perfil de bajo consumo
   if [[ $TEMP -ge 85 ]]; then
-    apply_profile office "temperatura ${TEMP}C"
+    apply_profile office "temperatura ${TEMP}C" || true
   elif [[ $BAT == Discharging ]]; then
-    apply_profile battery "bateria"
+    apply_profile battery "bateria" || true
   else
     # condiciones normales: volver al perfil del usuario
     local up; up=$(jget user_profile)
     if [[ -n $up && "$up" != "$(jget profile)" && $TEMP -lt 75 ]]; then
-      apply_profile "$up" "condiciones normales"
+      apply_profile "$up" "condiciones normales" || true
     fi
   fi
   recovery_check
@@ -113,21 +145,33 @@ decide() {
 
 mode() { # mode <modo>: integracion de los cinco modos con NKE
   local m=$1
+  local prev_mode; prev_mode=$(jget mode)
   case "$m" in
-    game)    apply_profile game "modo game";;
-    office)  apply_profile office "modo office";;
-    forge)   apply_profile dev "modo forge (desarrollo)";;
-    hacking) apply_profile dev "modo hacking (laboratorio)";;
+    game)    apply_profile game "modo game" || true;;
+    office)  apply_profile office "modo office" || true;;
+    forge)   apply_profile dev "modo forge (desarrollo)" || true;;
+    hacking) apply_profile dev "modo hacking (laboratorio)" || true;;
     stealth)
-      apply_profile office "modo stealth"
-      local st
-      if [[ -x "$LIBDIR/tor/nexora-stealth" ]]; then st="$LIBDIR/tor/nexora-stealth";
-      elif [[ -x /usr/lib/nexora/tor/nexora-stealth ]]; then st=/usr/lib/nexora/tor/nexora-stealth; else st=""; fi
+      apply_profile office "modo stealth" || true
+      local st; st=$(stealth_cli)
       [[ -n $st ]] && "$st" on advanced >/dev/null 2>&1 || true
       decide_log "modo" "stealth activado (advanced)"
       ;;
     *) echo "modos: game office forge hacking stealth"; exit 2;;
   esac
+  # NX-NKE-04: cualquier transicion fuera de stealth retira y verifica su
+  # kill-switch y su redireccion transparente; dejarlos activos corta la red.
+  if [[ $prev_mode == stealth && $m != stealth ]]; then
+    local st; st=$(stealth_cli)
+    if [[ -n $st ]]; then
+      if "$st" off >/dev/null 2>&1; then
+        decide_log "modo" "stealth retirado al salir del modo"
+      else
+        decide_log "error_modo" "no se pudo retirar el modo stealth; revise nftables"
+        echo "[nke] aviso: no se pudo desactivar el modo stealth anterior" >&2
+      fi
+    fi
+  fi
   jset_s mode "$m"
   jset_s user_profile "$(jget profile)"
   # Guardian (suite de seguridad): ajusta su perfil al modo activo
@@ -136,7 +180,7 @@ mode() { # mode <modo>: integracion de los cinco modos con NKE
   elif [[ -x /usr/lib/nexora/security/core/nexora-guardian-core ]]; then gc=/usr/lib/nexora/security/core/nexora-guardian-core; else gc=""; fi
   [[ -n $gc ]] && "$gc" mode "$m" >/dev/null 2>&1 \
     && decide_log "guardian" "perfil de suite ajustado al modo $m" || true
-  echo "[nke] modo $m activo (perfil $(jget profile))"
+  echo "[nke] modo $m activo (perfil $(jget profile), estado $(jget profile_state))"
 }
 
 integration_status() {
@@ -165,7 +209,7 @@ integration_status() {
 cmd_status() {
   metrics
   echo "NKE - nucleo adaptativo"
-  echo "  modo: $(jget mode)  perfil: $(jget profile)  cambios: $(jget switches)  incidentes: $(jget incidents)"
+  echo "  modo: $(jget mode)  perfil: $(jget profile)  estado del perfil: $(jget profile_state)  cambios: $(jget switches)  incidentes: $(jget incidents)"
   echo "  carga: $LOAD1  memoria disponible: ${MEM_AVAIL} MB  temperatura: ${TEMP}C  bateria: $BAT"
   integration_status
   [[ -f $DECISIONS ]] && echo "  ultimas decisiones:" && tail -3 "$DECISIONS" | sed 's/^/    /' || true

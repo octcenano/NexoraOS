@@ -3,9 +3,10 @@
 #
 # Niveles:
 #   lite      : Tor activo como SOCKS; navegacion explicita via nexora-tor run.
-#   balanced  : proxy transparente (TCP a TransPort 9040, DNS a 5353).
+#   balanced  : proxy transparente IPv4+IPv6 (TCP a TransPort 9040, DNS a 5353).
 #   advanced  : balanced + interruptor nftables (solo el usuario tor puede salir).
 #   isolated  : advanced + microfono y camara bloqueados + sesiones aisladas.
+# NX-TOR-01: balanced cubre IPv4 e IPv6; status informa el alcance real.
 set -euo pipefail
 STATE=${NEXORA_STATE_DIR:-/var/lib/nexora/stealth}
 if ! mkdir -p "$STATE" 2>/dev/null; then
@@ -19,15 +20,32 @@ start_tor() {
   systemctl enable --now tor.service
 }
 
+clear_trans() { # retirar la redireccion transparente (ambas familias)
+  nft delete table ip nexora_trans 2>/dev/null || true
+  nft delete table ip6 nexora_trans6 2>/dev/null || true
+  rm -f /etc/nexora/stealth-trans.nft /etc/nexora/stealth-trans6.nft
+}
+
+clear_killswitch() {
+  nft delete table inet nexora_stealth 2>/dev/null || true
+}
+
 apply_level() {
   local level=$1
+  # NX (apendice 11.3): validar el nivel ANTES de iniciar Tor
+  case "$level" in
+    lite|balanced|advanced|isolated) ;;
+    *) echo "nivel invalido: $level (lite|balanced|advanced|isolated)"; exit 2;;
+  esac
   start_tor
   case "$level" in
     lite)
-      nft delete table inet nexora_stealth 2>/dev/null || true
+      clear_killswitch
+      clear_trans
       ;;
     balanced)
-      nft delete table inet nexora_stealth 2>/dev/null || true
+      clear_killswitch
+      install -d /etc/nexora
       cat > /etc/nexora/stealth-trans.nft <<NFT
 table ip nexora_trans {
   chain out {
@@ -37,36 +55,58 @@ table ip nexora_trans {
   }
 }
 NFT
-      nft -f /etc/nexora/stealth-trans.nft
+      cat > /etc/nexora/stealth-trans6.nft <<NFT
+table ip6 nexora_trans6 {
+  chain out {
+    type nat hook output priority -100;
+    tcp dport { 80, 443 } redirect to :9040
+    udp dport 53 redirect to :5353
+  }
+}
+NFT
+      nft -f /etc/nexora/stealth-trans.nft || { echo "[stealth] ERROR: no se aplico la redireccion IPv4" >&2; exit 1; }
+      nft -f /etc/nexora/stealth-trans6.nft || { echo "[stealth] ERROR: no se aplico la redireccion IPv6" >&2; exit 1; }
       ;;
     advanced)
-      nft delete table ip nexora_trans 2>/dev/null || true
-      nft -f /usr/lib/nexora/tor/killswitch.nft
+      clear_trans
+      nft -f /usr/lib/nexora/tor/killswitch.nft || { echo "[stealth] ERROR: no se aplico el kill-switch" >&2; exit 1; }
       ;;
     isolated)
-      nft delete table ip nexora_trans 2>/dev/null || true
-      nft -f /usr/lib/nexora/tor/killswitch.nft
+      clear_trans
+      nft -f /usr/lib/nexora/tor/killswitch.nft || { echo "[stealth] ERROR: no se aplico el kill-switch" >&2; exit 1; }
       nexora-privacy block mic sistema 2>/dev/null || true
       nexora-privacy block cam sistema 2>/dev/null || true
       ;;
-    *) echo "nivel invalido: $level (lite|balanced|advanced|isolated)"; exit 2;;
   esac
   echo "$level" > "$STATE/level"
   echo "[stealth] nivel $level activo"
 }
 
 off() {
-  nft delete table inet nexora_stealth 2>/dev/null || true
-  nft delete table ip nexora_trans 2>/dev/null || true
+  clear_killswitch
+  clear_trans
   rm -f "$STATE/level"
   echo "[stealth] modo sigilo desactivado"
 }
 
 status() {
+  local level
   level=$(cat "$STATE/level" 2>/dev/null || echo off)
   echo "nivel: $level"
   nexora-tor status 2>/dev/null || true
-  nft list table inet nexora_stealth >/dev/null 2>&1 && echo "kill-switch: activo" || echo "kill-switch: inactivo"
+  # NX (apendice 11.2): distinguir kill-switch de redireccion transparente
+  if nft list table inet nexora_stealth >/dev/null 2>&1; then
+    echo "kill-switch: activo"
+  else
+    echo "kill-switch: inactivo"
+  fi
+  if nft list table ip nexora_trans >/dev/null 2>&1 && nft list table ip6 nexora_trans6 >/dev/null 2>&1; then
+    echo "proxy transparente: activo (IPv4 e IPv6)"
+  elif nft list table ip nexora_trans >/dev/null 2>&1 || nft list table ip6 nexora_trans6 >/dev/null 2>&1; then
+    echo "proxy transparente: parcial (falta una familia; revise nft)"
+  else
+    echo "proxy transparente: inactivo"
+  fi
 }
 
 case "${1:-status}" in

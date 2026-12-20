@@ -76,7 +76,7 @@ apply() {
       # NX-HW-02: kernel.sched_ext solo se declara si el kernel lo expone.
       conf="vm.max_map_count = 2147483642
 vm.swappiness = 10"
-      [[ $sched_ext == on ]] && conf+="\nkernel.sched_ext = 1"
+      [[ $sched_ext == on ]] && conf+=$'\nkernel.sched_ext = 1'
       write_conf "$conf"
       [[ $gpu == nvidia ]] && modprobe nvidia NVreg_EnablePCIeGen3=1 2>/dev/null || true
       ;;

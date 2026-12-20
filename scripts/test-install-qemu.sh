@@ -99,7 +99,7 @@ echo "[install-test] fase 2/3: primer arranque del sistema instalado"
   printf 'nexora health >/dev/null 2>&1; echo HEALTH-RC-$?\n'
   sleep 10
   # NX-QA-02: 'free -m' produce 'Mem:'; se extrae la columna de uso
-  printf "free -m | awk 'NR==2{print \\"RAM-USED-\"\$3}'\n"
+  printf 'u=$(free -m | grep Mem: | tr -s " " | cut -d " " -f3); echo RAM-USED-$u\n'
   sleep 10
   printf 'ping -c1 -W5 geo.mirror.pkgbuild.com >/dev/null && echo NET-OK || echo NET-FAIL\n'
   sleep 10
@@ -112,7 +112,7 @@ echo "[install-test] fase 2/3: primer arranque del sistema instalado"
 
 echo "[install-test] fase 3/3: verificacion"
 fail=0
-failed_n=$(grep -oE 'FIRSTBOOT-FAILED-[0-9]+' "$BOOTLOG" | head -1 | cut -d- -f3)
+  printf 'n=$(systemctl --failed --no-legend | wc -l); echo FIRSTBOOT-FAILED-$n\n'
 if [[ -z $failed_n ]]; then
   echo "  FALLO: sin login en el sistema instalado"; fail=1
 elif (( failed_n != 0 )); then

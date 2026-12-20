@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # nexora-hwprofile: deteccion de hardware y sysctl por perfil (game|ai|office|meteo).
+# NX-NKE-03: una sola fuente activa de configuracion sysctl, sustitucion
+# atomica, aplicacion inmediata y verificacion de las claves propias.
 set -euo pipefail
 CONF=/etc/nexora/hwprofile.conf
+CONF_OUT=/etc/sysctl.d/90-nexora-hwprofile.conf
 # shellcheck disable=SC1090
 if [[ -f $CONF ]]; then source "$CONF"; fi
 
@@ -9,9 +12,25 @@ detect() {
   local v
   v=$(grep -m1 vendor_id /proc/cpuinfo 2>/dev/null | awk '{print $3}') || v=""
   if [[ $v == AuthenticAMD ]]; then cpu=amd; else cpu=intel; fi
-  gpu=nvidia
-  if lspci 2>/dev/null | grep -qi 'vga.*amd'; then gpu=amd; fi
-  if lspci 2>/dev/null | grep -qi 'vga.*intel'; then gpu=intel; fi
+  # NX-HW-01: la GPU se detecta por sysfs; "unknown" si no se identifica.
+  # Nunca se asume NVIDIA por defecto.
+  gpu=unknown
+  local dev cls vendor
+  for dev in /sys/bus/pci/devices/*; do
+    [[ -r $dev/class ]] || continue
+    cls=$(cat "$dev/class" 2>/dev/null) || continue
+    case $cls in
+      0x0300*|0x0380*)
+        vendor=$(cat "$dev/vendor" 2>/dev/null) || continue
+        case $vendor in
+          0x1002) gpu=amd;;
+          0x8086) gpu=intel;;
+          0x10de) gpu=nvidia;;
+        esac
+        [[ $gpu != unknown ]] && break
+        ;;
+    esac
+  done
   laptop=false
   if [[ -d /sys/class/power_supply/BAT0 ]]; then laptop=true; fi
   ram_mb=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null) || ram_mb=0
@@ -19,51 +38,82 @@ detect() {
   return 0
 }
 
+write_conf() { # write_conf <contenido>: escritura atomica
+  local tmp
+  tmp=$(mktemp "${CONF_OUT}.XXXXXX")
+  printf '%s\n' "$1" > "$tmp"
+  chmod 644 "$tmp"
+  mv "$tmp" "$CONF_OUT"
+}
+
+apply_now() { # aplica y verifica solo las claves propias del fichero activo
+  local line key value cur rc=0
+  while IFS= read -r line; do
+    [[ -z ${line//[[:space:]]/} || $line == \#* ]] && continue
+    [[ $line == *"="* ]] || continue
+    key=${line%%=*}; key=${key//[[:space:]]/}
+    value=${line#*=}; value=$(printf '%s' "$value" | tr -d '[:space:]')
+    if sysctl -w "$key=$value" >/dev/null 2>&1; then
+      cur=$(sysctl -n "$key" 2>/dev/null || echo "")
+      if [[ $cur != "$value" ]]; then
+        echo "[hwprofile] aviso: $key no quedo en $value (efectivo: $cur)" >&2
+        rc=1
+      fi
+    else
+      echo "[hwprofile] aviso: sysctl rechazo $key=$value" >&2
+      rc=1
+    fi
+  done < "$CONF_OUT"
+  return $rc
+}
+
 apply() {
   local p=$1
   detect
+  local conf=""
   case "$p" in
     game)
-      cat > /etc/sysctl.d/90-nexora-game.conf <<SYSCTL
-vm.max_map_count = 2147483642
-vm.swappiness = 10
-kernel.sched_ext = 1
-SYSCTL
+      # NX-HW-02: kernel.sched_ext solo se declara si el kernel lo expone.
+      conf="vm.max_map_count = 2147483642
+vm.swappiness = 10"
+      [[ $sched_ext == on ]] && conf+="\nkernel.sched_ext = 1"
+      write_conf "$conf"
       [[ $gpu == nvidia ]] && modprobe nvidia NVreg_EnablePCIeGen3=1 2>/dev/null || true
-      echo "[hwprofile] game aplicado (cpu=$cpu gpu=$gpu sched_ext=$sched_ext)"
       ;;
     ai)
-      cat > /etc/sysctl.d/90-nexora-ai.conf <<SYSCTL
-vm.overcommit_memory = 1
-vm.swappiness = 5
-SYSCTL
-      echo "[hwprofile] ai aplicado (numa=$([[ -e /sys/devices/system/node/node1 ]] && echo yes || echo no))"
+      write_conf "vm.overcommit_memory = 1
+vm.swappiness = 5"
       ;;
     office)
-      cat > /etc/sysctl.d/90-nexora-office.conf <<SYSCTL
-vm.swappiness = 180
-vm.vfs_cache_pressure = 50
-SYSCTL
-      echo "[hwprofile] office aplicado (laptop=$laptop)"
+      write_conf "vm.swappiness = 180
+vm.vfs_cache_pressure = 50"
       ;;
     meteo)
-      cat > /etc/sysctl.d/90-nexora-meteo.conf <<SYSCTL
-vm.swappiness = 1
+      write_conf "vm.swappiness = 1
 fs.aio-max-nr = 1048576
 net.ipv4.tcp_rmem = 4096 87380 33554432
-net.ipv4.tcp_wmem = 4096 65536 33554432
-SYSCTL
-      echo "[hwprofile] meteo aplicado"
+net.ipv4.tcp_wmem = 4096 65536 33554432"
       ;;
     *) echo "uso: nexora-hwprofile apply {game|ai|office|meteo}"; exit 2;;
   esac
+  # retirar los ficheros de perfiles anteriores: una sola fuente activa
+  local old
+  for old in /etc/sysctl.d/90-nexora-game.conf /etc/sysctl.d/90-nexora-ai.conf \
+             /etc/sysctl.d/90-nexora-office.conf /etc/sysctl.d/90-nexora-meteo.conf; do
+    [[ $old == "$CONF_OUT" ]] || rm -f "$old"
+  done
+  apply_now
+  echo "[hwprofile] $p aplicado y verificado (cpu=$cpu gpu=$gpu sched_ext=$sched_ext)"
 }
 
 explain() {
   detect
   echo "cpu=$cpu gpu=$gpu laptop=$laptop ram=${ram_mb}MB sched_ext=$sched_ext"
-  echo "Perfiles: game (latencia, NTSYNC, scx_lavd), ai (overcommit, NUMA, ROCm/CUDA),"
-  echo "office (bajo consumo, scx_bpfland), meteo (AIO, TCP amplio, swappiness minima)."
+  echo "Perfiles: game (latencia, sysctl verificado), ai (overcommit),"
+  echo "office (bajo consumo), meteo (AIO, TCP amplio)."
+  echo "scx_lavd / scx_bpfland requieren sched_ext activo y el paquete scx; no se"
+  echo "activan automaticamente: solo se declaran si el kernel y las herramientas"
+  echo "estan presentes."
 }
 
 case "${1:-status}" in

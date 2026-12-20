@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # nexora-perf: perfiles adaptativos (delega el tuning por hardware en nexora-hwprofile).
+# NX-NKE-02: un perfil sin acciones asociadas se informa como "declared
+# (not_implemented)"; nunca como aplicado.
 set -euo pipefail
 VALID="auto game ai office dev battery presentation meteo"
 cmd=${1:-status}
 apply() {
   local p=$1
-  if [[ $p == game || $p == ai || $p == office || $p == meteo ]]; then
-    /usr/lib/nexora/tuning/nexora-hwprofile apply "$p"
-  else
-    echo "[perf] perfil $p aplicado (generico)"
-  fi
+  case $p in
+    game|ai|office|meteo)
+      /usr/lib/nexora/tuning/nexora-hwprofile apply "$p"
+      ;;
+    *)
+      echo "[perf] perfil $p: declared (not_implemented: sin tuning asociado todavia)"
+      ;;
+  esac
   ln -sfn "$p" /var/lib/nexora/perf/current
 }
 case "$cmd" in

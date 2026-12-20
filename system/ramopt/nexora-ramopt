@@ -3,11 +3,15 @@
 # Estrategia:
 #   1. zram (zstd) como swap principal; zswap desactivado para evitar doble compresion.
 #   2. sysctl agresivo (swappiness 180, vfs_cache_pressure 1000).
-#   3. Set minimo de servicios: se enmascaran unidades innecesarias.
+#   3. Set minimo de servicios opcionales: se registra el estado previo en un
+#      manifiesto para permitir restauracion exacta (NX-RAM-03). No se
+#      deshabilita polkit: pkexec y System Center dependen de el (NX-RAM-01).
 #   4. Limites systemd (MemoryHigh/MemoryMax) sobre los daemons nexora.
 #   5. Indexacion de Lens y escaneos del antivirus limitados a momentos de baja carga.
 set -euo pipefail
 LIMITS_DIR=/etc/systemd/system.conf.d
+STATE_DIR=${NEXORA_STATE_DIR:-/var/lib/nexora/ramopt}
+MANIFEST="$STATE_DIR/services-manifest.jsonl"
 # La escritura en /etc solo ocurre al aplicar: status/report/trim son de
 # solo lectura y no deben fallar (ni tocar nada) sin root.
 
@@ -23,8 +27,10 @@ report() {
   return 0
 }
 
+OPTIONAL_UNITS="cups cups.socket avahi-daemon avahi-daemon.socket bluetooth ModemManager NetworkManager-wait-online.service accounts-daemon"
+
 apply() {
-  mkdir -p "$LIMITS_DIR" /etc/systemd/system/nexora-sentinel.service.d
+  mkdir -p "$LIMITS_DIR" /etc/systemd/system/nexora-sentinel.service.d "$STATE_DIR"
 
   # 1. zram-generator: swap comprimido en RAM
   mkdir -p /etc/systemd
@@ -44,9 +50,15 @@ vm.watermark_scale_factor = 125
 vm.page-cluster = 0
 SYSCTL
 
-  # 3. servicios innecesarios fuera (set minimo)
-  for unit in cups cups.socket avahi-daemon avahi-daemon.socket bluetooth ModemManager \
-              NetworkManager-wait-online.service accounts-daemon polkit.service; do
+  # 3. servicios opcionales fuera (set minimo), con manifiesto previo
+  local unit was_active was_enabled
+  for unit in $OPTIONAL_UNITS; do
+    if systemctl list-unit-files "$unit" >/dev/null 2>&1; then
+      was_active=$(systemctl is-active "$unit" 2>/dev/null || echo inactive)
+      was_enabled=$(systemctl is-enabled "$unit" 2>/dev/null || echo disabled)
+      printf '{"ts":%s,"unit":"%s","was_active":"%s","was_enabled":"%s"}\n' \
+        "$(date +%s)" "$unit" "$was_active" "$was_enabled" >> "$MANIFEST"
+    fi
     systemctl disable --now "$unit" 2>/dev/null || true
   done
 
@@ -70,6 +82,22 @@ SVC
   echo "[ramopt] aplicado. Arranque recomendado; use 'nexora-ramopt report' para medir."
 }
 
+restore() {
+  # restaura el estado exacto registrado en el manifiesto (NX-RAM-03)
+  [[ -f $MANIFEST ]] || { echo "[ramopt] sin manifiesto que restaurar"; return 0; }
+  local line unit was_active was_enabled seen_last=0
+  while IFS= read -r line; do
+    unit=$(jq -r '.unit' <<<"$line" 2>/dev/null) || continue
+    [[ -n $unit ]] || continue
+    was_active=$(jq -r '.was_active' <<<"$line")
+    was_enabled=$(jq -r '.was_enabled' <<<"$line")
+    if [[ $was_enabled == enabled ]]; then systemctl enable "$unit" >/dev/null 2>&1 || true; fi
+    if [[ $was_active == active ]]; then systemctl start "$unit" >/dev/null 2>&1 || true; fi
+  done < "$MANIFEST"
+  rm -f "$MANIFEST"
+  echo "[ramopt] servicios opcionales restaurados al estado previo"
+}
+
 trim() {
   sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
   systemctl daemon-reload
@@ -77,12 +105,13 @@ trim() {
 }
 
 case "${1:-report}" in
-  apply)  apply;;
-  report) report;;
-  trim)   trim;;
+  apply)   apply;;
+  restore) restore;;
+  report)  report;;
+  trim)    trim;;
   status)
     report
     echo "objetivo: consumo en reposo < 500 MB (perfil de escritorio ligero)"
     ;;
-  *) echo "uso: nexora-ramopt {apply|report|trim|status}"; exit 2;;
+  *) echo "uso: nexora-ramopt {apply|restore|report|trim|status}"; exit 2;;
 esac

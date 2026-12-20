@@ -25,6 +25,7 @@ python
 python-pip
 zsh
 nano
+pciutils
 # --- escritorio: XFCE + capa Nexora (GTK3) e inicio de sesion
 xorg-server
 xfce4

@@ -100,23 +100,32 @@ class DecisionLog:
         return active
 
     def expired_restrictions(self, now=None):
-        """Restricciones cuyo plazo ha vencido y aun no se han revertido."""
+        """Restricciones cuyo plazo ha vencido y aun no se han revertido.
+
+        NX-GRD-05: una reversion solo anula la restriccion creada antes de
+        ella. Una reversion antigua del mismo sujeto no invalida una
+        restriccion posterior: se evalua por orden temporal."""
         now = time.time() if now is None else now
-        restricts = {}
-        reverted = set()
+        restricts = []
+        reverts = []
         for entry in self.read():
-            key = json.dumps(entry.get("subject", {}), sort_keys=True)
             if entry.get("level") == LEVEL_RESTRICT and entry.get("ttl"):
-                restricts.setdefault(key, []).append(entry)
+                restricts.append(entry)
             elif entry.get("level") == LEVEL_REVERT:
-                reverted.add(key)
+                reverts.append(entry)
         expired = []
-        for key, entries in restricts.items():
-            if key in reverted:
+        for entry in restricts:
+            expires = entry.get("expires_at")
+            if expires is None or expires > now:
                 continue
-            last = max(entries, key=lambda e: e["ts"])
-            if last.get("expires_at") is not None and last["expires_at"] <= now:
-                expired.append(last)
+            subject = json.dumps(entry.get("subject", {}), sort_keys=True)
+            reverted_after = any(
+                json.dumps(r.get("subject", {}), sort_keys=True) == subject
+                and float(r.get("ts", 0)) >= float(entry.get("ts", 0))
+                for r in reverts
+            )
+            if not reverted_after:
+                expired.append(entry)
         return expired
 
 
@@ -126,6 +135,9 @@ class Enforcement:
     El filtro usa un set con `timeout`, de modo que el kernel elimina la
     entrada aunque el proceso muera: la caducidad es inherente. La reversion
     manual (nivel 6) elimina el elemento antes de tiempo.
+
+    NX-GRD-02: enforced=true solo se informa si la cadena de filtrado con hook
+    de entrada existe realmente en el kernel y sus reglas referencian los sets.
     """
 
     def __init__(self, available=None):
@@ -136,16 +148,30 @@ class Enforcement:
             self._available = _nft_available()
         return self._available
 
+    def _nft(self, args, stdin=None):
+        return subprocess.run(["nft"] + args, input=stdin,
+                              capture_output=True, text=True)
+
+    def _table_exists(self):
+        return self._nft(["list", "table", "inet", NFT_TABLE]).returncode == 0
+
+    def _chain_verified(self):
+        r = self._nft(["list", "chain", "inet", NFT_TABLE, "input"])
+        if r.returncode != 0:
+            return False
+        body = r.stdout
+        return ("hook input" in body
+                and "@" + NFT_SET_V4 in body
+                and "@" + NFT_SET_V6 in body)
+
     def apply(self, ip, ttl):
         if not self.available():
             return False, "nft no disponible o sin privilegios: restriccion registrada, no aplicada"
-        if self._ensure_table() is False:
-            return False, "no se pudo preparar la tabla nft"
+        if not self._ensure_table():
+            return False, "no se pudo preparar y verificar la cadena nftables; restriccion registrada, no aplicada"
         family = NFT_SET_V6 if ":" in ip else NFT_SET_V4
-        r = subprocess.run(
-            ["nft", "add", "element", "inet", NFT_TABLE, family,
-             "{ %s timeout %ds }" % (ip, int(ttl))],
-            capture_output=True, text=True)
+        r = self._nft(["add", "element", "inet", NFT_TABLE, family,
+                       "{ %s timeout %ds }" % (ip, int(ttl))])
         if r.returncode != 0:
             return False, "nft rechazo la entrada: %s" % r.stderr.strip()[:200]
         return True, "bloqueo nft con timeout %ds" % int(ttl)
@@ -154,28 +180,53 @@ class Enforcement:
         if not self.available():
             return False, "nft no disponible: nada que revertir en el kernel"
         family = NFT_SET_V6 if ":" in ip else NFT_SET_V4
-        r = subprocess.run(
-            ["nft", "delete", "element", "inet", NFT_TABLE, family,
-             "{ %s }" % ip],
-            capture_output=True, text=True)
-        return r.returncode == 0, r.stderr.strip()[:200] or "eliminado"
+        r = self._nft(["delete", "element", "inet", NFT_TABLE, family,
+                       "{ %s }" % ip])
+        if r.returncode == 0:
+            return True, "eliminado"
+        if "no such" in r.stderr.lower() or "not exist" in r.stderr.lower():
+            return True, "la entrada ya no existia"
+        return False, r.stderr.strip()[:200]
 
     def _ensure_table(self):
-        subprocess.run(["nft", "add", "table", "inet", NFT_TABLE],
-                       capture_output=True, text=True)
-        for family in (NFT_SET_V4, NFT_SET_V6):
-            subprocess.run(
-                ["nft", "add", "set", "inet", NFT_TABLE, family,
-                 "{ type ipv4_addr; flags timeout; }" if family == NFT_SET_V4
-                 else "{ type ipv6_addr; flags timeout; }"],
-                capture_output=True, text=True)
-        # Reglas de descarte idempotentes (una por familia).
-        for family, setname in (("ip", NFT_SET_V4), ("ip6", NFT_SET_V6)):
-            subprocess.run(
-                ["nft", "insert", "rule", "inet", NFT_TABLE, "input",
-                 "%s saddr @%s drop" % (family, setname)],
-                capture_output=True, text=True)
-        return True
+        """Crea tabla, sets y cadena con hook de entrada; verifica el resultado.
+
+        Devuelve True solo si `nft list chain` confirma la cadena input con
+        sus dos reglas de descarte. Nunca devuelve True por omision."""
+        if not self._table_exists():
+            ruleset = (
+                "table inet %s {\n"
+                "  set %s { type ipv4_addr; flags timeout; }\n"
+                "  set %s { type ipv6_addr; flags timeout; }\n"
+                "  chain input {\n"
+                "    type filter hook input priority -10; policy accept;\n"
+                "    ip saddr @%s drop\n"
+                "    ip6 saddr @%s drop\n"
+                "  }\n"
+                "}\n"
+            ) % (NFT_TABLE, NFT_SET_V4, NFT_SET_V6, NFT_SET_V4, NFT_SET_V6)
+            r = self._nft(["-f", "-"], stdin=ruleset)
+            if r.returncode != 0:
+                return False
+        else:
+            # Tabla ya presente (posiblemente de un arranque anterior): crear
+            # de forma idempotente lo que falte y verificar al final.
+            self._nft(["add", "set", "inet", NFT_TABLE, NFT_SET_V4,
+                       "{ type ipv4_addr; flags timeout; }"])
+            self._nft(["add", "set", "inet", NFT_TABLE, NFT_SET_V6,
+                       "{ type ipv6_addr; flags timeout; }"])
+            if not self._chain_verified():
+                r = self._nft(["add", "chain", "inet", NFT_TABLE, "input",
+                               "{ type filter hook input priority -10; policy accept; }"])
+                if r.returncode != 0:
+                    return False
+                for setname in (NFT_SET_V4, NFT_SET_V6):
+                    fam = "ip" if setname == NFT_SET_V4 else "ip6"
+                    r = self._nft(["add", "rule", "inet", NFT_TABLE, "input",
+                                   "%s saddr @%s drop" % (fam, setname)])
+                    if r.returncode != 0:
+                        return False
+        return self._chain_verified()
 
 
 def evaluate_level(score, *, local_evidence, occurrences, correlated,
